@@ -76,10 +76,9 @@ export default async function render(root, ctx) {
           <p class="auth-switch">${signup ? '이미 계정이 있나요?' : '계정이 없나요?'}
             <a class="link" href="${signup ? '/login' : '/signup'}${esc(switchQuery)}">${signup ? '로그인' : '회원가입'}</a>
           </p>
-          ${signup ? '' : `<div class="callout small">
+          ${signup ? '' : `<div class="callout small" data-demo-box hidden>
             <strong>데모 계정</strong>
             <p>demo@moonbuilder.cloud / MoonBuilder!2026</p>
-            <p>admin@moonbuilder.cloud / MoonAdmin!2026</p>
             <button type="button" class="btn btn-block" data-demo>데모 계정 채우기</button>
           </div>`}
         </div>
@@ -129,6 +128,12 @@ export default async function render(root, ctx) {
       button.title = input.labels[0].textContent + (visible ? ' 숨기기' : ' 표시')
     })
   })
+  // 데모 계정 안내는 시드가 켜진 개발/데모 서버에서만 보여 준다(운영에서 계정 힌트 노출 금지).
+  if (!signup) {
+    api('/api/public/config').then(cfg => {
+      if (cfg && cfg.demo) root.querySelector('[data-demo-box]')?.removeAttribute('hidden')
+    }).catch(() => {})
+  }
   root.querySelector('[data-demo]')?.addEventListener('click', () => {
     clearError()
     field('email').value = 'demo@moonbuilder.cloud'

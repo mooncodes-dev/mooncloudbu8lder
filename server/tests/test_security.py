@@ -196,3 +196,13 @@ def test_client_ip_ignores_headers_from_untrusted_peer(monkeypatch):
              "client": ("203.0.113.5", 5000),
              "headers": [(b"x-forwarded-for", b"1.2.3.4")]}
     assert http_mod.client_ip(Request(scope)) == "203.0.113.5"
+
+
+def test_public_config_demo_flag_follows_seed_setting(client, monkeypatch):
+    """데모 계정 안내는 시드가 켜진 서버에서만 노출된다(운영에서 자격증명 힌트 금지)."""
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "seed_demo", False)
+    assert client.get("/api/public/config").json()["demo"] is False
+    monkeypatch.setattr(settings, "seed_demo", True)
+    assert client.get("/api/public/config").json()["demo"] is True

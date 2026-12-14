@@ -164,6 +164,7 @@ class Settings:
             "baseUrl": self.base_url,
             "provider": self.provider,
             "signupEnabled": self.signup_enabled,
+            "demo": self.seed_demo,
             "model": self.model,
         }
 
