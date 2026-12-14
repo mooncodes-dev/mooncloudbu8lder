@@ -4,7 +4,7 @@
 .pytest_cache
 __pycache__
 *.pyc
-data
+/data
 downloads
 tmp
 runtime/node_modules
