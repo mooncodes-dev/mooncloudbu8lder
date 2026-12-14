@@ -37,7 +37,7 @@ projects/moon-builder-cloud/
 │  ├─ run.py                  uvicorn 기동 (python -m server.run)
 │  ├─ build.mjs               esbuild 번들러 (React/TSX → app.js/app.css)
 │  ├─ requirements.txt
-│  ├─ templates.json          33종 템플릿 카탈로그
+│  ├─ templates.json          43종 템플릿 카탈로그(업종 10 + 기본 33, 프리미엄 50 병합 → 93종)
 │  ├─ replay/sample_app.py    Mock/Replay 생성 결과 (실제로 빌드되는 React 앱 파일들)
 │  ├─ app/
 │  │  ├─ __init__.py
@@ -66,7 +66,7 @@ projects/moon-builder-cloud/
 │  ├─ index.html              SPA 셸
 │  ├─ app.css                 디자인 시스템 + 전체 화면 스타일
 │  ├─ app.js                  라우터·API 클라이언트·공용 컴포넌트·부트스트랩
-│  ├─ pages/*.js              화면 모듈 (landing, auth, dashboard, templates,
+│  ├─ pages/*.js              화면 모듈 (landing, auth, dashboard, templates, template-preview,
 │  │                          editor, billing, checkout, admin, legal, explore)
 │  └─ assets/*.svg            로고·파비콘·일러스트
 └─ runtime/                   로컬 esbuild 런타임 (node_modules 심볼릭 링크, 배포엔 미포함)
