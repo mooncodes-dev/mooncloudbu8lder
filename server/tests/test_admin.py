@@ -64,3 +64,19 @@ def test_admin_unpublish(admin_user, new_user):
     assert user.get(f"/p/{slug}/").status_code == 200
     assert admin_user.post(f"/api/admin/projects/{project['id']}/unpublish").status_code == 200
     assert user.get(f"/p/{slug}/").status_code == 404
+
+
+def test_bootstrap_admin_emails_promotes_listed_accounts(client, new_user, monkeypatch):
+    """MB_ADMIN_EMAILS: 기동 시 지정 계정만 관리자로 승격하고, 가입 자체는 일반 사용자로 둔다."""
+    from server.app import admin, db
+    from server.app.config import settings
+
+    user_client = new_user()
+    email = db.q1("SELECT email FROM users ORDER BY created_at DESC LIMIT 1")["email"]
+    monkeypatch.setattr(settings, "admin_emails", (email, "nobody@example.com"))
+    promoted = admin.bootstrap_admin_emails()
+    assert promoted == [email]
+    assert db.q1("SELECT role FROM users WHERE email = ?", (email,))["role"] == "admin"
+    assert user_client.get("/api/admin/overview").status_code == 200
+    # 같은 목록으로 다시 기동해도 중복 승격/감사 기록이 생기지 않는다.
+    assert admin.bootstrap_admin_emails() == []

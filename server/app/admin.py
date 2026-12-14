@@ -246,3 +246,21 @@ def list_ledger(request: Request, limit: int = 60):
 def health(request: Request):
     _user, problem = _guard(request)
     return problem or health_payload()
+
+
+def bootstrap_admin_emails() -> list[str]:
+    """MB_ADMIN_EMAILS 에 적힌 '이미 가입한' 계정을 관리자로 승격한다(기동 시 1회).
+
+    가입은 여전히 항상 일반 사용자로 만들어진다. 이 함수는 운영자가 서버 환경변수로
+    지정한 계정만 대상으로 하므로, 이메일 소유권만으로 자동 승격되지 않는다.
+    """
+    promoted: list[str] = []
+    for email in settings.admin_emails:
+        user = db.q1("SELECT id, role FROM users WHERE email = ?", (email,))
+        if not user or user.get("role") == "admin":
+            continue
+        db.update("users", user["id"], {"role": "admin", "updated_at": db.now_ms()})
+        db.audit(None, "admin.bootstrap", "user", user["id"], None,
+                 {"email": email, "source": "MB_ADMIN_EMAILS"})
+        promoted.append(email)
+    return promoted

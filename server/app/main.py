@@ -27,6 +27,8 @@ MAX_BODY = 2_500_000
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init_db()
+    for email in admin.bootstrap_admin_emails():
+        log.info("MB_ADMIN_EMAILS: %s 계정을 관리자로 승격했습니다.", email)
     if settings.secret_key_ephemeral:
         log.warning("MB_SECRET_KEY가 없어 임시 키를 사용합니다. 운영 배포에서는 반드시 설정하세요.")
     if settings.provider == "gateway" and not settings.gateway_key:
