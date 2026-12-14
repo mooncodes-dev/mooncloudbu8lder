@@ -1,27 +1,27 @@
 # 런타임 데이터 (SQLite, 빌드 산출물, 작업 폴더) — 절대 커밋 금지
-data/
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
-*.sqlite3
+/data/
+/*.sqlite
+/*.sqlite-wal
+/*.sqlite-shm
+/*.sqlite3
 
 # 환경변수·비밀
-.env
-.env.*
-!.env.example
+/.env
+/.env.*
+!/.env.example
 
 # 의존성·캐시
 node_modules/
 __pycache__/
 *.pyc
-.pytest_cache/
-.codex-runs/
+/.pytest_cache/
+/.codex-runs/
 
 # 임시 작업물
-tmp_*/
-_probe*
-tmp/
-downloads/
+/tmp_*/
+/_probe*
+/tmp/
+/downloads/
 
 # OS
 .DS_Store
