@@ -1,3 +1,4 @@
+import { thumbMarkup } from './template-preview.js'
 const PLANS = [
   { name: 'Free', usd: 0, items: ['5크레딧', '앱 2개', 'Moon Builder 배지 표시'] },
   { name: 'Pro', usd: 19, items: ['100크레딧', '앱 20개', '커스텀 주소', '배지 제거'] },
@@ -85,16 +86,22 @@ export default async function render(root, ctx) {
 
   function cards(items, gallery = false) {
     return items.map((item, i) => {
-      const href = gallery ? publicUrl(item.url) : '/explore'
+      const live = !gallery && /^\/p\/[a-z0-9-]+\/$/i.test(String(item.liveUrl || '')) ? item.liveUrl : ''
+      const href = live || (gallery ? publicUrl(item.url) : '/explore')
       const meta = gallery && item.views != null ? `조회 ${count(item.views)}회` : ''
-      return `<a class="tpl-card" href="${href}" data-link>
-        <div class="tpl-thumb" aria-hidden="true">
+      const link = live ? ` href="${safe(href)}" target="_blank" rel="noopener noreferrer"` : ` href="${href}" data-link`
+      const shot = gallery
+        ? `<div class="tpl-thumb" aria-hidden="true">
           <div class="bar" style="width:${42 + i * 5}%"></div>
           ${[0, 1, 2].map(n => `<div class="rowmini"><span style="width:${30 + (i * 17 + n * 23) % 50}%"></span><span></span></div>`).join('')}
-        </div>
+        </div>`
+        : thumbMarkup(item, live ? '라이브 예시' : '템플릿')
+      const badge = live ? '<span class="badge ok">예시 열기</span>' : ''
+      return `<a class="tpl-card"${link}>
+        ${shot}
         <div class="tpl-body"><span class="tpl-icon tpl-icon-sm" aria-hidden="true">0${i + 1}</span>
           <div><h3>${safe(item.title)}</h3><p>${safe(gallery ? item.description : item.desc)}</p>
-          ${meta ? `<span class="small muted">${meta}</span>` : ''}</div></div>
+          ${meta ? `<span class="small muted">${meta}</span>` : ''}${badge}</div></div>
       </a>`
     }).join('')
   }
