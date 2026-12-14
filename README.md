@@ -64,7 +64,21 @@ export LD_LIBRARY_PATH=/workspace/.local/chromedeps/root/usr/lib/x86_64-linux-gn
 
 ## 배포
 
-### Render (권장)
+### Render (권장 · 2026-12-14 라이브)
+
+라이브: **https://mooncloudbuilder.onrender.com** — Render 3번 계정 Docker 서비스
+(`srv-dcfjqka9lscs7395ml5g`, starter $7/월 + 5GB 디스크 $1.25/월, singapore).
+저장소 `https://github.com/mooncodes-dev/mooncloudbu8lder` main 를 그대로 빌드한다.
+운영 세부(환경변수·관리자·검증 기록)는 `config/moon_builder_cloud_render.json`.
+
+- 관리자 부여: `MB_ADMIN_EMAILS` 에 적은 **이미 가입한** 이메일을 기동 시 관리자로 승격한다
+  (`server/app/admin.py:bootstrap_admin_emails`). 서버 셸이 없는 Render 에서도 운영 가능하며,
+  셸·SSH 가 있으면 `python3 -m server.tools.make_admin <email>` 도 그대로 쓸 수 있다.
+- 배포: 공개 Git 저장소라 push 만으로는 자동 배포가 걸리지 않는다(GitHub App 미연결).
+  `POST https://api.render.com/v1/services/<id>/deploys` 또는 대시보드 Manual Deploy 사용.
+- 데모 계정 안내(`/login`)는 `MB_SEED_DEMO=1` 인 서버에서만 보인다(운영 자격증명 힌트 노출 방지).
+
+### Render (Blueprint)
 
 1. `render.yaml`을 Blueprint로 연결한다. Docker 이미지가 Node+Python을 함께 설치한다.
 2. `MB_SECRET_KEY`는 자동 생성되고, `MB_BASE_URL`·`MB_GATEWAY_KEY`·`MB_ADMIN_EMAILS`를 채운다.
