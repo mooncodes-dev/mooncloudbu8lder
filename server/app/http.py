@@ -22,12 +22,15 @@ def error(status: int, code: str, message: str, hint: str | None = None, **extra
 def client_ip(request: Request) -> str:
     peer = request.client.host if request.client else "unknown"
     # 프록시가 붙인 헤더는 신뢰한 피어에서 온 경우에만 사용한다(임의 우회 방지).
-    if peer in settings.trusted_proxies:
+    # "*" 는 "앱 앞의 모든 피어를 신뢰"라는 뜻이다(Render처럼 리버스 프록시 뒤에서만 뜨는 배포용).
+    if "*" in settings.trusted_proxies or peer in settings.trusted_proxies:
         fwd = request.headers.get("x-forwarded-for") or ""
         if fwd:
-            first = fwd.split(",")[0].strip()
-            if first:
-                return first[:64]
+            # 클라이언트가 직접 보낸 값은 앞쪽에 붙는다. 가장 가까운 프록시가 마지막에 붙인
+            # 홉을 실제 클라이언트로 본다(위조 헤더로 레이트리밋을 우회하지 못하게).
+            hops = [hop.strip() for hop in fwd.split(",") if hop.strip()]
+            if hops:
+                return hops[-1][:64]
         real = request.headers.get("x-real-ip")
         if real:
             return real.strip()[:64]

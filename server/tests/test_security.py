@@ -161,3 +161,38 @@ def test_mcp_data_tool_requires_owner(client, new_user, second_client):
     assert "error" in outsider.json()
     owner = user.post("/api/mcp", json=payload)
     assert "result" in owner.json()
+
+
+def test_client_ip_wildcard_trust_uses_nearest_hop(monkeypatch):
+    """MB_TRUSTED_PROXIES=* (Render 등 프록시 뒤 배포): 마지막 홉을 실제 클라이언트로 본다.
+
+    클라이언트가 앞에 붙인 X-Forwarded-For 값은 무시해야 레이트리밋을 우회할 수 없다.
+    """
+    from starlette.requests import Request
+
+    from server.app import http as http_mod
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "trusted_proxies", ("*",))
+    scope = {"type": "http", "method": "GET", "path": "/",
+             "client": ("10.0.0.7", 41234),
+             "headers": [(b"x-forwarded-for", b"1.2.3.4, 5.6.7.8")]}
+    assert http_mod.client_ip(Request(scope)) == "5.6.7.8"
+
+    scope_real = {"type": "http", "method": "GET", "path": "/",
+                  "client": ("10.0.0.7", 41234),
+                  "headers": [(b"x-real-ip", b"9.9.9.9")]}
+    assert http_mod.client_ip(Request(scope_real)) == "9.9.9.9"
+
+
+def test_client_ip_ignores_headers_from_untrusted_peer(monkeypatch):
+    from starlette.requests import Request
+
+    from server.app import http as http_mod
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "trusted_proxies", ("127.0.0.1", "::1"))
+    scope = {"type": "http", "method": "GET", "path": "/",
+             "client": ("203.0.113.5", 5000),
+             "headers": [(b"x-forwarded-for", b"1.2.3.4")]}
+    assert http_mod.client_ip(Request(scope)) == "203.0.113.5"
