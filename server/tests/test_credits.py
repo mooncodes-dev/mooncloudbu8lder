@@ -1,0 +1,124 @@
+"""크레딧 원자성·환불 멱등·SSE·Stripe 웹훅."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from conftest import Api, create_project
+
+
+def test_atomic_charge_under_concurrency(new_user):
+    from server.app import billing, db
+    user = new_user(credits=5)
+    uid = user.user["id"]
+
+    def spend(_):
+        ok, balance = billing.charge_credits(uid, 1, "generation", "test", f"ref-{_}", "동시 차감")
+        return ok, balance
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(spend, range(10)))
+    assert sum(1 for ok, _ in results if ok) == 5
+    assert db.q1("SELECT credits FROM users WHERE id = ?", (uid,))["credits"] == 0
+    rows = db.q("SELECT * FROM credit_ledger WHERE user_id = ? AND kind = 'generation'", (uid,))
+    assert len(rows) == 5
+    assert all(row["balance_after"] >= 0 for row in rows)
+    assert sorted(row["balance_after"] for row in rows) == [0, 1, 2, 3, 4]
+
+
+def test_refund_is_idempotent(new_user):
+    from server.app import billing, db
+    user = new_user(credits=1)
+    uid = user.user["id"]
+    ok, _ = billing.charge_credits(uid, 1, "generation", "job", "job_x", "생성")
+    assert ok
+    assert billing.refund_credits(uid, 1, "job", "job_x", "실패 환불") is True
+    assert billing.refund_credits(uid, 1, "job", "job_x", "중복 환불") is False
+    assert db.q1("SELECT credits FROM users WHERE id = ?", (uid,))["credits"] == 1
+
+
+def test_charge_never_goes_negative(new_user):
+    from server.app import billing, db
+    user = new_user(credits=1)
+    uid = user.user["id"]
+    assert billing.charge_credits(uid, 2, "generation", "x", "y", "")[0] is False
+    assert db.q1("SELECT credits FROM users WHERE id = ?", (uid,))["credits"] == 1
+    assert db.q("SELECT * FROM credit_ledger WHERE user_id = ? AND delta < 0", (uid,)) == []
+
+
+def test_sse_reports_progress_and_completion(new_user):
+    user = new_user()
+    res = user.post("/api/projects", json={"prompt": "SSE 진행률 앱", "name": "진행률"})
+    assert res.status_code == 201
+    job_id = res.json()["jobId"]
+    events = []
+    with user.client.stream("GET", f"/api/jobs/{job_id}/events") as response:
+        assert response.status_code == 200
+        for line in response.iter_lines():
+            if line.startswith("data: "):
+                events.append(json.loads(line[6:]))
+            if events and events[-1]["status"] in ("done", "error", "canceled"):
+                break
+    assert events
+    assert events[-1]["status"] == "done"
+    assert any(event["stage"] in ("compiling", "validating", "parsing") for event in events)
+    assert events[-1]["progress"] == 100
+
+
+def test_stripe_webhook_signature_and_settlement(new_user, monkeypatch):
+    from server.app import db
+    from server.app.config import settings
+
+    user = new_user()
+    cid = user.post("/api/billing/checkout", json={"plan": "pro"}).json()["id"]
+    db.update("checkout_sessions", cid, {"provider": "stripe", "meta_json": json.dumps({"provider_ref": "cs_test_1"})})
+
+    secret = "whsec_test_secret"
+    monkeypatch.setattr(settings, "stripe_webhook_secret", secret)
+    event = {
+        "type": "checkout.session.completed",
+        "data": {"object": {"id": "cs_test_1", "metadata": {"checkoutId": cid}, "amount_total": 1900,
+                            "currency": "usd", "payment_status": "paid", "paid": True}},
+    }
+    body = json.dumps(event).encode()
+    stamp = int(time.time())
+    signature = hmac.new(secret.encode(), f"{stamp}.".encode() + body, hashlib.sha256).hexdigest()
+
+    bad = user.client.post("/api/billing/webhook/stripe", content=body,
+                           headers={"Stripe-Signature": f"t={stamp},v1=deadbeef"})
+    assert bad.status_code == 400
+    good = user.client.post("/api/billing/webhook/stripe", content=body,
+                            headers={"Stripe-Signature": f"t={stamp},v1={signature}"})
+    assert good.status_code == 200 and good.json()["received"] is True
+    me = user.get("/api/billing/me").json()
+    assert me["user"]["plan"] == "pro" and me["credits"] == 105
+    assert me["invoices"][0]["provider"] == "stripe"
+    # 재전송해도 인보이스는 하나
+    again = user.client.post("/api/billing/webhook/stripe", content=body,
+                             headers={"Stripe-Signature": f"t={stamp},v1={signature}"})
+    assert again.status_code == 200
+    assert len(user.get("/api/billing/invoices").json()["items"]) == 1
+
+
+def test_expired_stripe_signature_rejected(new_user, monkeypatch):
+    from server.app.config import settings
+    user = new_user()
+    monkeypatch.setattr(settings, "stripe_webhook_secret", "whsec_test_secret")
+    body = b'{"type":"checkout.session.completed","data":{"object":{}}}'
+    stamp = int(time.time()) - 4000
+    signature = hmac.new(b"whsec_test_secret", f"{stamp}.".encode() + body, hashlib.sha256).hexdigest()
+    res = user.client.post("/api/billing/webhook/stripe", content=body,
+                           headers={"Stripe-Signature": f"t={stamp},v1={signature}"})
+    assert res.status_code == 400
+
+
+def test_plan_expiry_returns_to_free_limits(new_user):
+    from server.app import db, deps
+    user = new_user(plan="pro")
+    db.update("users", user.user["id"], {"plan_renews_at": db.now_ms() - 1000})
+    fresh = db.q1("SELECT * FROM users WHERE id = ?", (user.user["id"],))
+    assert deps.effective_plan(fresh) == "free"
+    assert deps.limits_for(fresh)["apps"] == 2

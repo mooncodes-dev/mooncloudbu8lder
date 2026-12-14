@@ -1,0 +1,50 @@
+# Render Blueprint — Moon Builder Cloud
+# 대시보드에서 New > Blueprint 로 이 파일을 연결하면 서비스·디스크가 함께 생성된다.
+services:
+  - type: web
+    name: moon-builder-cloud
+    runtime: docker
+    plan: starter
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    disk:
+      name: moon-builder-data
+      mountPath: /app/data
+      sizeGB: 5
+    envVars:
+      - key: MB_ENV
+        value: prod
+      - key: MB_SECRET_KEY
+        generateValue: true
+      - key: MB_BASE_URL
+        sync: false            # 예: https://builder.moonnote.cloud
+      - key: MB_PROVIDER
+        value: gateway
+      - key: MB_GATEWAY_URL
+        value: https://oracle.moonnote.top/xingchi/v1/responses
+      - key: MB_GATEWAY_KEY
+        sync: false            # 성치 게이트웨이 키 (서버에만 보관)
+      - key: MB_MODEL
+        value: gpt-6.3-astra
+      - key: MB_REASONING_EFFORT
+        value: max
+      - key: MB_MAX_CONCURRENCY
+        value: "2"
+      - key: MB_SEED_DEMO
+        value: "0"
+      - key: MB_ALLOW_SANDBOX_PAYMENTS
+        value: "0"
+      - key: MB_ALLOW_DEMO_SEED
+        value: "0"
+      - key: MB_TRUSTED_PROXIES
+        value: "127.0.0.1,::1"
+      - key: MB_ADMIN_EMAILS
+        sync: false
+      - key: MB_STRIPE_SECRET_KEY
+        sync: false
+      - key: MB_STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: MB_TOSS_SECRET_KEY
+        sync: false

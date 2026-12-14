@@ -1,0 +1,514 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-12",
+  "source": "codex(gpt-6.2-sol) 1차 토론 + 2차 브리프 요구 반영",
+  "categories": [
+    {
+      "id": "life",
+      "label": "생활·생산성"
+    },
+    {
+      "id": "work",
+      "label": "업무·운영"
+    },
+    {
+      "id": "product",
+      "label": "제품·브랜드"
+    },
+    {
+      "id": "learn",
+      "label": "학습·교육"
+    },
+    {
+      "id": "community",
+      "label": "커뮤니티"
+    },
+    {
+      "id": "tool",
+      "label": "실용 도구"
+    }
+  ],
+  "kinds": [
+    "dashboard",
+    "list",
+    "kanban",
+    "form",
+    "calendar",
+    "gallery",
+    "landing",
+    "pricing",
+    "quiz",
+    "table",
+    "timeline",
+    "calculator",
+    "chat",
+    "links"
+  ],
+  "templates": [
+    {
+      "id": "budget-tracker",
+      "category": "life",
+      "title": "월간 가계부",
+      "desc": "수입·지출 기록과 분류별 지출 차트",
+      "badge": "인기",
+      "icon": "💰",
+      "kind": "dashboard",
+      "collections": [
+        "categories",
+        "transactions"
+      ],
+      "prompt": "월급과 생활비 흐름을 한눈에 보는 한국어 가계부 앱을 만들어줘. 탭은 대시보드·내역·분류·설정으로 구성해. 서버 DB(db.ts)에 categories(name, type, color)와 transactions(date, type, categoryId, amount, memo)를 저장해. 금액은 원 단위 정수로 받고 이번 달 순액은 수입 합계에서 지출 합계를 빼서 계산해. 분류별 지출 막대와 최근 3개월 수입·지출 비교 차트를 인라인 SVG로 그려. 시드는 분류 5개와 이번 달 거래 12건. 내역이 없으면 첫 거래 추가를 안내하고, 저장 실패는 토스트로 알리며 입력값을 유지해. 모바일에서는 내역을 한 열 카드로 보여줘."
+    },
+    {
+      "id": "todo-planner",
+      "category": "life",
+      "title": "오늘의 할 일",
+      "desc": "마감·우선순위로 오늘 할 일과 밀린 일 정리",
+      "badge": "초보",
+      "icon": "✅",
+      "kind": "list",
+      "collections": [
+        "tasks"
+      ],
+      "prompt": "오늘 할 일을 정리하는 한국어 할 일 앱을 만들어줘. 탭은 오늘·이번 주·완료·설정. 서버 DB에 tasks(title, dueDate, priority, done, category, memo)를 저장해. 오늘 마감 개수와 밀린 일 개수를 계산해 상단에 보여주고 완료율 진행 바를 넣어. 검색, 우선순위 필터 칩, 마감일·우선순위 정렬. 체크박스는 화면에 먼저 반영하고 실패하면 되돌려 토스트로 알려. 시드는 현실적인 할 일 12개. 할 일이 없으면 추가 버튼이 있는 빈 상태, 모바일은 하단 탭바와 44px 터치 영역."
+    },
+    {
+      "id": "habit-tracker",
+      "category": "life",
+      "title": "습관 체크",
+      "desc": "7일 잔디 그리드와 연속 달성일",
+      "badge": "인기",
+      "icon": "🌱",
+      "kind": "calendar",
+      "collections": [
+        "habits",
+        "habit_logs"
+      ],
+      "prompt": "매일 습관을 체크하는 한국어 습관 트래커를 만들어줘. 서버 DB에 habits(name, color, targetDays)와 habit_logs(habitId, date, done)를 저장해. 습관마다 7일 잔디 그리드와 이번 달 히트맵을 그리고, 오늘부터 거꾸로 done을 확인해 연속 달성일을 계산해. 이번 주 달성률과 습관별 색상을 보여줘. 습관 추가·수정·삭제, 오늘 체크 버튼, 시드는 습관 3개와 최근 14일 기록. 기록이 없으면 오늘 체크를 안내하고 저장 실패는 토스트로 알려. 모바일에서 그리드가 가로로 넘치지 않게 칸 크기를 줄여."
+    },
+    {
+      "id": "pomodoro-focus",
+      "category": "life",
+      "title": "뽀모도로 타이머",
+      "desc": "25분 집중·5분 휴식과 오늘 집중 시간",
+      "badge": "데일리",
+      "icon": "⏱",
+      "kind": "calculator",
+      "collections": [
+        "tasks",
+        "sessions"
+      ],
+      "prompt": "뽀모도로 집중 타이머 앱을 만들어줘. 탭은 타이머·기록·설정. 집중 25분과 휴식 5분을 카운트다운하고, 남은 시간은 종료 시각(endsAt) 기준으로 계산해 탭을 숨겼다 돌아와도 정확해야 해. 타이머 종료 시 서버 DB sessions(taskId, minutes, startedAt, completed)에 기록하고 토스트로 알려. tasks(title, estimate)로 오늘 할 일을 고르고, 오늘 집중 시간 합계·완료 세션 수·목표 대비 진행률을 보여줘. 시드는 세션 6건. 큰 원형 타이머는 인라인 SVG, 모바일에서도 한 화면에 들어오게."
+    },
+    {
+      "id": "reading-log",
+      "category": "life",
+      "title": "독서 기록장",
+      "desc": "읽는 책·완독·인상 깊은 문장 모음",
+      "badge": "초보",
+      "icon": "📚",
+      "kind": "gallery",
+      "collections": [
+        "books",
+        "notes"
+      ],
+      "prompt": "독서 기록장 앱을 만들어줘. 탭은 서재·문장 수집·통계. 서버 DB에 books(title, author, status, rating, color)와 notes(bookId, quote, page, thought)를 저장해. 상태(읽고 싶음·읽는 중·완독) 필터 칩과 별점, 검색. 통계에는 월별 완독 수 막대, 평균 별점, 가장 많이 읽은 저자를 넣어. 책 카드는 색면 표지와 제목으로 2열 그리드(모바일 1열). 시드는 책 8권과 문장 6개. 책이 없으면 책 추가를 안내하고 저장 실패는 토스트, 삭제는 확인 모달."
+    },
+    {
+      "id": "meal-planner",
+      "category": "life",
+      "title": "주간 식단표",
+      "desc": "요일×끼니 배치와 장보기 목록",
+      "badge": "생활",
+      "icon": "🍽",
+      "kind": "calendar",
+      "collections": [
+        "recipes",
+        "meal_plans",
+        "shopping_items"
+      ],
+      "prompt": "일주일 식단을 짜는 한국어 앱을 만들어줘. 탭은 식단표·레시피·장보기. 7일 × 아침·점심·저녁 격자에 레시피를 배치하고 칸을 누르면 레시피 선택 모달이 열려. 서버 DB에 recipes(name, minutes, ingredients), meal_plans(date, meal, recipeId), shopping_items(name, unit, qty, done)를 저장해. ingredients는 [{name, unit, qty}] 배열로 두고, 이번 주 식단의 재료를 장보기 목록으로 모을 때 이름과 단위가 같으면 수량을 더해 한 줄로 만들어. 장보기 완료율과 남은 재료 수를 보여줘. 시드는 레시피 6개와 이번 주 식단 9칸. 모바일은 요일별 아코디언."
+    },
+    {
+      "id": "simple-crm",
+      "category": "work",
+      "title": "고객 영업 관리",
+      "desc": "거래처·상담 단계별 파이프라인",
+      "badge": "업무",
+      "icon": "📇",
+      "kind": "kanban",
+      "collections": [
+        "contacts",
+        "deals"
+      ],
+      "prompt": "프리랜서용 미니 CRM을 만들어줘. 탭은 파이프라인·고객 목록·요약. 서버 DB에 contacts(name, company, phone, memo)와 deals(title, contactId, stage, amount, nextAction)를 저장해. 단계는 리드·상담·제안·계약 네 칸반 열이고 카드의 이동 버튼으로 단계를 바꿔. 예상 매출 합계와 단계별 전환율, 검색·단계 필터. 시드는 고객 6명과 딜 10건. 빈 열에는 안내 문구, 저장 실패는 토스트. 모바일은 단계 탭으로 한 열씩 보여줘."
+    },
+    {
+      "id": "project-board",
+      "category": "work",
+      "title": "프로젝트 보드",
+      "desc": "상태별 업무 카드와 마감 임박 표시",
+      "badge": "업무",
+      "icon": "🗂",
+      "kind": "kanban",
+      "collections": [
+        "projects",
+        "work_items"
+      ],
+      "prompt": "팀 업무를 상태별로 관리하는 프로젝트 보드를 만들어줘. 서버 DB에 projects(name, color)와 work_items(title, projectId, status, dueDate, assignee, priority)를 저장해. 칸반 열은 할 일·진행 중·검토·완료. 카드 이동은 드래그 대신 위/아래 단계 버튼으로 하고, 마감이 지난 카드는 붉게 강조해. 프로젝트 필터, 남은 일수·완료율 요약, 검색. 시드는 프로젝트 3개와 업무 14건. 카드가 없으면 빈 열 안내, 삭제는 확인 모달."
+    },
+    {
+      "id": "quote-builder",
+      "category": "work",
+      "title": "견적서·인보이스",
+      "desc": "품목 합계·부가세와 인쇄용 견적서",
+      "badge": "업무",
+      "icon": "🧾",
+      "kind": "form",
+      "collections": [
+        "clients",
+        "quotes",
+        "quote_items"
+      ],
+      "prompt": "견적서와 인보이스를 만드는 한국어 앱을 만들어줘. 탭은 견적 목록·견적 작성·거래처. 서버 DB에 clients(name, contact, bizNo), quotes(number, clientId, issuedAt, dueAt, status, taxRate), quote_items(quoteId, name, qty, unitPrice)를 저장해. 품목별 공급가액·부가세 10%·합계를 즉시 계산하고 견적 번호는 Q-2026-001 형식으로 자동 생성. 상태는 작성·발송·승인·종료. 인쇄용 화면을 만들고 금액은 1,234,000원 형식으로. 시드는 거래처 4곳과 견적 3건. 모바일에서 품목 표를 카드로 바꿔 보여줘."
+    },
+    {
+      "id": "inventory-ledger",
+      "category": "work",
+      "title": "재고 수불부",
+      "desc": "입출고 누적 현재고와 부족 품목",
+      "badge": "업무",
+      "icon": "📦",
+      "kind": "table",
+      "collections": [
+        "products",
+        "stock_movements"
+      ],
+      "prompt": "입출고를 기록해 현재고를 관리하는 재고 앱을 만들어줘. 탭은 재고 현황·입출고·이력. 서버 DB에 products(sku, name, unit, safetyStock, unitPrice)와 stock_movements(productId, type, qty, date, memo)를 저장해. 현재고는 입고 합계에서 출고 합계를 뺀 값이고, 안전재고보다 적으면 부족 표시. 재고 가치는 단가×현재고. 출고 등록 시 재고보다 많으면 막고 안내해. 검색·부족 필터·품목별 이력. 시드는 품목 8개와 이동 20건. 모바일은 품목 카드 목록으로."
+    },
+    {
+      "id": "booking-requests",
+      "category": "work",
+      "title": "예약 요청 관리",
+      "desc": "예약 요청 접수·확정과 시간 겹침 경고",
+      "badge": "업무",
+      "icon": "📅",
+      "kind": "calendar",
+      "collections": [
+        "services",
+        "booking_requests"
+      ],
+      "prompt": "소규모 공방·상담실이 예약 요청을 받아 직접 확정하는 앱을 만들어줘. 탭은 예약 신청·달력·요청 관리·주간 요약. 서버 DB에 services(name, durationMin, price, active)와 booking_requests(serviceId, date, startTime, requesterAlias, status)를 저장해. 종료 시각은 시작에 소요 시간을 더해 계산하고, 확정 전에 같은 날짜의 확정 예약과 겹치면 경고해. 주간 요약에 확정·대기 건수 막대. 시드는 서비스 3개와 요청 8건. 요청이 없는 날은 빈 일정 안내, 조회 오류는 다시 시도 버튼. 모바일은 날짜를 누르면 그날 목록이 펼쳐져."
+    },
+    {
+      "id": "landing-page",
+      "category": "product",
+      "title": "서비스 랜딩",
+      "desc": "히어로·기능·후기·요금제·FAQ 한 페이지",
+      "badge": "인기",
+      "icon": "🚀",
+      "kind": "landing",
+      "collections": [
+        "leads"
+      ],
+      "prompt": "AI 사진 편집 서비스 픽셀룸의 랜딩 페이지를 만들어줘. 히어로(헤드라인·CTA·제품 목업), 기능 3개, 후기 3개, 3단 요금제, FAQ, 푸터로 구성해. 관심 등록 폼은 서버 DB leads(name, contact, message)에 저장하고 성공하면 입력을 비우고 토스트로 알려. 상단 메뉴는 섹션 앵커로 이동하고 스크롤하면 헤더가 작아져. 제품 목업은 외부 이미지 없이 CSS·SVG로 그리고 모바일은 햄버거 메뉴와 1열 카드로. 후기 3건만 시드. 필수값 검증과 오류 문구도 넣어."
+    },
+    {
+      "id": "saas-pricing",
+      "category": "product",
+      "title": "요금제 비교",
+      "desc": "월간·연간 토글과 기능 비교표",
+      "badge": "SaaS",
+      "icon": "💳",
+      "kind": "pricing",
+      "collections": [
+        "plans",
+        "features",
+        "inquiries"
+      ],
+      "prompt": "SaaS 요금제 비교 페이지를 만들어줘. 서버 DB에 plans(name, monthly, yearly, popular), features(planId, text, included), inquiries(name, email, planId, message)를 저장해. 월간·연간 토글에서 연간은 20% 할인 가격으로 바뀌고, 기능 비교 표는 포함은 체크·미포함은 대시로. 추천 요금제를 강조하고 상담 요청 폼(이메일 형식 검증)으로 문의를 저장해. 결제는 하지 않는다는 안내를 넣어. 시드는 요금제 3개와 기능 12개. 모바일에서 표는 요금제별 카드로 바꿔 보여줘."
+    },
+    {
+      "id": "support-desk",
+      "category": "product",
+      "title": "고객 문의함",
+      "desc": "문의 접수·상태·운영자 답변 메모",
+      "badge": "SaaS",
+      "icon": "🎧",
+      "kind": "list",
+      "collections": [
+        "tickets",
+        "ticket_notes"
+      ],
+      "prompt": "고객 문의를 처리하는 한국어 헬프데스크 앱을 만들어줘. 탭은 문의함·상세·요약. 서버 DB에 tickets(title, requester, priority, status, category, body)와 ticket_notes(ticketId, author, body)를 저장해. 상태는 신규·처리 중·대기·해결이고 우선순위 정렬과 검색·필터를 넣어. 접수 후 경과 시간을 표시하고 오래된 문의를 강조해. 답변 메모를 추가하고 상태를 바꿔. 시드는 문의 10건과 메모 6건. 상세는 데스크톱 우측 패널, 모바일 전체 화면. 빈 상태와 저장 실패 토스트 포함."
+    },
+    {
+      "id": "feature-requests",
+      "category": "product",
+      "title": "기능 요청 보드",
+      "desc": "고객 요청 추천 수와 검토 상태",
+      "badge": "SaaS",
+      "icon": "💡",
+      "kind": "kanban",
+      "collections": [
+        "requests",
+        "updates"
+      ],
+      "prompt": "제품 기능 요청 보드를 만들어줘. 서버 DB에 requests(title, body, status, votes, votedBy)와 updates(requestId, note, status)를 저장해. 상태는 검토·예정·진행·완료 칸반 열이고 카드 이동 버튼으로 바꿔. 추천 버튼을 누르면 votes를 1 올리고 votedBy에 임의 세션 키를 남겨 한 번만 추천되게 해. 상태 변경 이력을 updates에 남겨 카드에 최근 메모를 보여줘. 검색·정렬(추천순·최신순). 시드는 요청 9건과 이력 5건. 공개 보드 느낌의 밝은 디자인, 모바일은 한 열."
+    },
+    {
+      "id": "portfolio",
+      "category": "product",
+      "title": "포트폴리오",
+      "desc": "프로젝트 갤러리·경력 타임라인·연락 폼",
+      "badge": "인기",
+      "icon": "🎨",
+      "kind": "gallery",
+      "collections": [
+        "profile",
+        "projects",
+        "inquiries"
+      ],
+      "prompt": "개인 포트폴리오 사이트를 만들어줘. 탭은 소개·작업·연락. 서버 DB에 profile(name, role, intro, email, links, careers), projects(title, summary, tags, year, link, color), inquiries(name, email, message)를 저장해. careers는 [{role, org, from, to}] 배열로 경력 타임라인을 최신순으로 그려. 작업 갤러리는 태그 필터와 태그별 건수를 보여줘. 로그인이 없으므로 편집 모드는 화면 상태 토글로만 열리고, 거기서 프로필·작업을 추가·수정·삭제해. 시드는 프로젝트 5개와 경력 3개. 연락은 이메일 형식을 검증하고 성공 시 폼을 비워. 모바일 1열·44px 터치."
+    },
+    {
+      "id": "linktree",
+      "category": "product",
+      "title": "링크 모음",
+      "desc": "한 페이지 링크 버튼과 클릭 수",
+      "badge": "생활",
+      "icon": "🔗",
+      "kind": "links",
+      "collections": [
+        "profile",
+        "links"
+      ],
+      "prompt": "링크 모음 페이지(링크트리 스타일)를 만들어줘. 서버 DB에 profile(name, bio, color)과 links(title, url, description, icon, position, clicks)를 저장해. 공개 화면은 프로필 카드와 큰 링크 버튼 목록이고 버튼을 누르면 새 탭으로 열면서 clicks를 1 올려. 편집 탭에서 링크를 추가·수정·삭제하고 위·아래 버튼으로 순서를 바꿔. 시드는 링크 6개. 클릭 많은 링크에 인기 표시. 모바일 1열, 버튼 높이 48px 이상, 다크 톤 옵션은 넣지 마."
+    },
+    {
+      "id": "ai-chat",
+      "category": "product",
+      "title": "AI 챗 화면",
+      "desc": "대화 목록·스트리밍 느낌 답변 UI",
+      "badge": "SaaS",
+      "icon": "🤖",
+      "kind": "chat",
+      "collections": [
+        "conversations",
+        "messages"
+      ],
+      "prompt": "AI 챗 인터페이스 데모를 만들어줘. 실제 모델 API는 부르지 말고 정해진 한국어 답변 풀에서 골라 스트리밍처럼 글자를 나눠 보여줘. 서버 DB에 conversations(title, createdAt)과 messages(conversationId, role, text, at)를 저장해. 좌측 대화 목록, 새 대화, 대화 삭제(확인), 입력창 Shift+Enter 줄바꿈·Enter 전송, 자동 스크롤, 복사 버튼, 코드블록 스타일. 대화가 없을 때 추천 질문 칩. 시드는 대화 2개. 모바일은 목록을 드로어로 숨겨."
+    },
+    {
+      "id": "survey-form",
+      "category": "product",
+      "title": "설문·피드백",
+      "desc": "설문 빌더와 응답 집계",
+      "badge": "업무",
+      "icon": "📝",
+      "kind": "form",
+      "collections": [
+        "surveys",
+        "questions",
+        "responses"
+      ],
+      "prompt": "설문과 피드백을 받는 앱을 만들어줘. 탭은 설문 목록·응답·결과. 서버 DB에 surveys(title, description, status), questions(surveyId, type, label, options, required, order), responses(surveyId, answers, submittedAt)를 저장해. 질문 유형은 주관식·객관식·별점·NPS. 빌더에서 질문 추가·순서 변경·필수 설정을 하고, 응답 화면은 필수값을 검증해. 결과는 문항별 막대와 응답 수·평균. 시드는 설문 1개, 질문 5개, 응답 6건. 제출 후 감사 화면과 중복 제출 방지 안내."
+    },
+    {
+      "id": "shop-orders",
+      "category": "product",
+      "title": "상품 주문 폼",
+      "desc": "상품 목록·장바구니·주문 접수",
+      "badge": "생활",
+      "icon": "🛒",
+      "kind": "gallery",
+      "collections": [
+        "products",
+        "orders"
+      ],
+      "prompt": "소규모 온라인 상점 주문 앱을 만들어줘. 탭은 상품·장바구니·주문 내역. 서버 DB에 products(name, price, stock, category, color)와 orders(buyer, phone, address, items, total, status, memo)를 저장해. 상품 그리드에서 담으면 장바구니에 수량·합계가 계산되고 3만원 미만은 배송비 3,000원. 주문하면 품목별 수량만큼 재고를 먼저 확인해 부족하면 거절하고, 재고를 차감한 뒤 주문을 저장해(재고 update와 주문 create 두 호출). 주문 내역에 상태(접수·준비·발송·완료)를 보여줘. 실제 결제는 하지 않고 주문 접수까지만. 시드는 상품 8개. 모바일 하단 고정 장바구니 바."
+    },
+    {
+      "id": "quiz-builder",
+      "category": "learn",
+      "title": "퀴즈 게임",
+      "desc": "4지선다·해설·오답 노트",
+      "badge": "인기",
+      "icon": "🎯",
+      "kind": "quiz",
+      "collections": [
+        "questions",
+        "attempts"
+      ],
+      "prompt": "한국사 상식 4지선다 퀴즈 게임을 만들어줘. 서버 DB에 questions(prompt, options, answerIndex, explanation)와 attempts(takenAt, total, correct, missedIds)를 저장해. 문제 10개를 한 문제씩 보여주고 진행 바, 정답·오답 즉시 피드백과 해설, 최종 점수와 등급, 다시 도전, 오답 노트를 넣어. 결과 탭에 최근 5회 점수 막대. 시드는 문제 10개. 문제가 없으면 문제 추가 안내, 응시 기록이 없으면 첫 도전 안내. 모바일은 한 화면에 한 문제."
+    },
+    {
+      "id": "vocab-cards",
+      "category": "learn",
+      "title": "단어 복습 카드",
+      "desc": "카드 뒤집기와 헷갈린 카드만 다시",
+      "badge": "초보",
+      "icon": "🃏",
+      "kind": "quiz",
+      "collections": [
+        "decks",
+        "cards",
+        "reviews"
+      ],
+      "prompt": "단어 암기 카드 앱을 만들어줘. 서버 DB에 decks(name, language), cards(deckId, front, back, box), reviews(cardId, result, reviewedAt)를 저장해. 카드를 눌러 뒤집고(애니메이션) 알아요·모르겠어요를 고르면 box가 이동하고 reviews에 기록해. 오늘 복습할 카드 수, 덱별 진행률, 모르겠어요만 다시 보기. 시드는 덱 2개와 카드 12개. 스페이스 키로 뒤집기, 화살표로 넘기기. 카드가 없으면 덱 추가를 안내, 모바일에서 카드가 화면을 넘지 않게."
+    },
+    {
+      "id": "study-planner",
+      "category": "learn",
+      "title": "공부 계획표",
+      "desc": "과목별 계획과 실제 공부 시간 비교",
+      "badge": "학습",
+      "icon": "📖",
+      "kind": "calendar",
+      "collections": [
+        "subjects",
+        "sessions"
+      ],
+      "prompt": "수험 공부 계획표 앱을 만들어줘. 탭은 이번 주·과목·기록. 서버 DB에 subjects(name, color, targetHours)와 sessions(subjectId, date, minutes, memo)를 저장해. 요일×과목 표에 공부 시간을 입력하고 +30분 빠른 추가 버튼을 넣어. 과목별 목표 대비 달성률, 주간 총 공부 시간, 연속 공부일을 계산해. 시드는 과목 3개와 이번 주 세션 10건. 입력이 없으면 계획 추가를 안내하고 저장 실패는 토스트. 모바일은 요일별 카드로 바꿔."
+    },
+    {
+      "id": "course-tracker",
+      "category": "learn",
+      "title": "강의 진도표",
+      "desc": "과정별 단원 체크와 전체 진도",
+      "badge": "학습",
+      "icon": "🎓",
+      "kind": "list",
+      "collections": [
+        "courses",
+        "lessons"
+      ],
+      "prompt": "온라인 강의 진도를 관리하는 앱을 만들어줘. 서버 DB에 courses(title, platform, totalLessons, color)과 lessons(courseId, title, order, done, doneAt)를 저장해. 과정 카드에 진도율 링과 다음 볼 단원을 표시하고, 단원 체크리스트에서 체크하면 doneAt을 기록해. 전체 완료 단원 수, 이번 주 완료 수, 과정별 남은 단원. 시드는 과정 3개와 단원 24개. 단원이 없으면 추가를 안내하고 체크 실패는 토스트로 알려. 모바일은 과정 카드 1열과 단원 리스트."
+    },
+    {
+      "id": "guestbook",
+      "category": "community",
+      "title": "방명록",
+      "desc": "이름·한마디·이모지와 답글",
+      "badge": "모임",
+      "icon": "💌",
+      "kind": "list",
+      "collections": [
+        "entries",
+        "replies"
+      ],
+      "prompt": "방명록 앱을 만들어줘. 서버 DB에 entries(name, message, emoji, color)와 replies(entryId, name, message)를 저장해. 상단에 방명록 주인 소개 카드, 작성 폼(이름·한마디·이모지 선택), 최신순 카드 목록, 좋아요 하트, 답글 달기, 검색을 넣어. 시드는 8명의 한국어 방명록 8건. 공개 주소로 공유하면 같은 DB를 본다는 안내를 푸터에 넣어. 빈 상태·저장 실패 토스트·삭제 확인. 모바일 1열, 글자 수 제한 200자 표시."
+    },
+    {
+      "id": "meetup-rsvp",
+      "category": "community",
+      "title": "모임 참석 관리",
+      "desc": "참석 신청·정원과 대기 명단",
+      "badge": "모임",
+      "icon": "🎉",
+      "kind": "landing",
+      "collections": [
+        "events",
+        "rsvps"
+      ],
+      "prompt": "모임 참석을 받는 한국어 앱을 만들어줘. 탭은 안내·신청·명단. 서버 DB에 events(title, date, place, capacity, deadline, description)와 rsvps(eventId, name, contact, partySize, status)를 저장해. 안내 화면은 히어로와 일시·장소·정원이고 신청 폼에서 이름·연락처·인원을 받아. 확정 인원에 신청 인원을 더해 정원을 넘으면 대기로 접수해. 마감일이 지나면 신청 폼을 닫고 안내만 보여줘. 명단 탭은 참석·대기 인원 막대와 연락처 복사를 제공하고, 로그인이 없으므로 운영자용이라는 표시만 달아. 시드는 이벤트 1개와 신청 12건. 모바일 1열."
+    },
+    {
+      "id": "club-board",
+      "category": "community",
+      "title": "동호회 게시판",
+      "desc": "공지·후기 글과 댓글",
+      "badge": "모임",
+      "icon": "📌",
+      "kind": "list",
+      "collections": [
+        "posts",
+        "comments"
+      ],
+      "prompt": "동호회 게시판을 만들어줘. 서버 DB에 posts(title, body, author, category, pinned, views)와 comments(postId, author, body)를 저장해. 카테고리는 공지·자유·후기 탭이고 공지는 상단 고정. 글 상세를 열면 views가 1 올라가고 댓글을 쓰고 지울 수 있어. 검색, 페이지당 10개 페이지네이션. 시드는 글 12개와 댓글 15개. 글이 없으면 첫 글 쓰기 안내, 삭제는 확인 모달. 모바일은 목록이 카드 형태로."
+    },
+    {
+      "id": "club-polls",
+      "category": "community",
+      "title": "모임 투표",
+      "desc": "안건·날짜 투표와 집계 막대",
+      "badge": "모임",
+      "icon": "🗳",
+      "kind": "form",
+      "collections": [
+        "polls",
+        "options",
+        "votes"
+      ],
+      "prompt": "모임 안건 투표 앱을 만들어줘. 서버 DB에 polls(title, description, status, closesAt), options(pollId, label, order), votes(pollId, optionId, voterNick)를 저장해. 투표 카드에 선택지 라디오와 현재 집계 막대·비율을 보여주고, 이미 투표한 사람은 선택을 바꿀 수 있게 voterNick으로 판단해. 마감이 지난 투표는 결과만 보여줘. 새 투표 만들기, 마감 임박 표시. 시드는 투표 2개와 표 18개. 모바일에서 막대가 잘리지 않게."
+    },
+    {
+      "id": "tax-calculator",
+      "category": "tool",
+      "title": "세무 계산기",
+      "desc": "부가세·원천세·간이 소득세 계산",
+      "badge": "도구",
+      "icon": "🧮",
+      "kind": "calculator",
+      "collections": [
+        "calculations"
+      ],
+      "prompt": "세금을 간단히 계산하는 한국어 앱을 만들어줘. 탭은 부가세·원천세·소득세·기록. 부가세는 공급가와 합계를 서로 환산하고 10%를 적용해, 원천세는 3.3%, 소득세는 과세표준 구간별 세율로 계산해. 세율과 구간은 코드 상수로 명확히 적고 참고용이라는 안내를 화면에 넣어. 결과 카드에 항목별 금액과 설명, 계산 내역은 서버 DB calculations(type, input, result, memo)에 저장하고 최근 계산을 불러올 수 있게. 시드는 3건. 모바일에서 숫자 입력이 크게."
+    },
+    {
+      "id": "work-hours",
+      "category": "tool",
+      "title": "근무시간 계산기",
+      "desc": "출퇴근·휴게로 주간 근무와 급여",
+      "badge": "도구",
+      "icon": "⏰",
+      "kind": "calendar",
+      "collections": [
+        "work_entries"
+      ],
+      "prompt": "알바·직장 근무시간을 계산하는 앱을 만들어줘. 서버 DB에 work_entries(date, start, end, breakMin, place, hourlyWage)를 저장해. 근무시간은 종료에서 시작을 빼고 휴게를 뺀 값이고 자정을 넘기면 다음 날로 계산해. 주 40시간 초과분과 22시 이후 야간 시간을 따로 표시하고, 주간 합계·예상 급여·월 요약을 보여줘. 시드는 이번 주 5일치. 시각 입력은 type=time, 모바일에서 한 손으로 입력하기 쉽게. 기록이 없으면 오늘 기록 추가 안내."
+    },
+    {
+      "id": "split-expenses",
+      "category": "tool",
+      "title": "모임 비용 정산",
+      "desc": "누가 얼마 냈는지로 최소 이체 계산",
+      "badge": "도구",
+      "icon": "🧾",
+      "kind": "list",
+      "collections": [
+        "members",
+        "expenses",
+        "shares"
+      ],
+      "prompt": "모임 비용을 정산하는 앱을 만들어줘. 탭은 멤버·지출·정산. 서버 DB에 members(name), expenses(title, amount, payerId, date), shares(expenseId, memberId, weight)를 저장해. 지출마다 균등 또는 가중치 분담을 고르고, 몫은 내림한 뒤 남은 1원을 소수부가 큰 사람부터 차례로 배분해 분담 합계를 총액과 정확히 맞춰. 멤버별 낸 돈과 받을·낼 금액을 계산하고, 가장 많이 받을 사람과 낼 사람을 짝지어 최소 건수의 이체표를 만들어. 시드는 멤버 4명과 지출 6건. 금액은 정수만 받고 모바일은 카드 목록으로."
+    },
+    {
+      "id": "trip-itinerary",
+      "category": "tool",
+      "title": "여행 일정표",
+      "desc": "날짜별 타임라인과 예산 대비 비용",
+      "badge": "생활",
+      "icon": "🧳",
+      "kind": "timeline",
+      "collections": [
+        "trips",
+        "items"
+      ],
+      "prompt": "여행 일정을 정리하는 앱을 만들어줘. 서버 DB에 trips(title, destination, startDate, endDate, budget)와 items(tripId, day, time, title, place, cost, category, memo)를 저장해. 날짜 탭을 고르면 그날 일정이 세로 타임라인으로 보이고 시간순으로 정렬해. 예산 대비 사용액과 카테고리별 비용 비율을 보여주고, 항목은 위·아래 버튼으로 순서를 바꿔. 지도는 외부 지도 링크만 연결해. 시드는 여행 1개와 일정 9개. 항목이 없는 날은 추가 안내. 모바일은 날짜 칩 가로 스크롤."
+    },
+    {
+      "id": "unit-converter",
+      "category": "tool",
+      "title": "단위 환산",
+      "desc": "길이·무게·평수·온도 바로 환산",
+      "badge": "초보",
+      "icon": "📐",
+      "kind": "calculator",
+      "collections": [
+        "presets"
+      ],
+      "prompt": "생활 단위 환산 앱을 만들어줘. 카테고리는 길이·무게·면적·부피·온도이고, 단위 정의와 환산 계수는 코드 상수로 명확히 적어. 하나를 입력하면 같은 카테고리의 모든 단위로 즉시 환산해 표로 보여줘. 평↔㎡는 3.3058로 정확히 계산하고 온도는 섭씨·화씨·켈빈을 변환해. 자주 쓰는 조합은 서버 DB presets(category, fromUnit, toUnit, label)에 저장하고 최근 환산 기록도 남겨. 시드는 프리셋 4개. 결과는 소수점 4자리까지, 큰 숫자는 천 단위 구분. 모바일에서 입력창이 크게."
+    }
+  ]
+}

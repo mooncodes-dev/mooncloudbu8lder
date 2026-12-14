@@ -1,0 +1,133 @@
+# Moon Builder Cloud
+
+프롬프트 한 줄로 **React 앱 + 데이터베이스 + 로그인 + 배포 주소**를 만드는 상용 SaaS.
+FastAPI(단일 프로세스) · SQLite(WAL) · esbuild · 바닐라 JS SPA로 구성된다.
+
+- 데모: `http://127.0.0.1:8090` (`sh scripts/dev.sh`)
+- 데모 계정(개발 시드, `MB_SEED_DEMO=1`): `demo@moonbuilder.cloud` / `MoonBuilder!2026` · 관리자 `admin@moonbuilder.cloud` / `MoonAdmin!2026`
+- 운영에서 관리자 지정: `python3 -m server.tools.make_admin you@example.com` (가입은 항상 일반 사용자)
+- 퍼블리시 앱: `/p/{slug}/` · OG 이미지 `/og/{slug}.svg` · SPA `/explore`
+
+## 무엇이 들어 있나
+
+| 영역 | 내용 |
+|---|---|
+| 인증 | 이메일+PBKDF2(260k) 가입/로그인, HttpOnly 세션 쿠키 + Bearer, CSRF 이중 제출, 역할(user/admin), 비밀번호 변경·세션 폐기 |
+| 멀티테넌시 | 프로젝트·버전·퍼블리시·앱 DB 전부 소유자 격리(IDOR 404), 플랜별 앱 수·동시 생성 제한 |
+| 크레딧 | `credit_ledger` 원장, `BEGIN IMMEDIATE` 원자 차감, 실패/취소 자동 환불(멱등), 402 응답 |
+| 결제 | Free/Pro($19)/Studio($49), 샌드박스 체크아웃(테스트 카드), Stripe Checkout·웹훅 서명 검증, Toss 결제확인 어댑터, 영수증 |
+| 생성 | 33(프리미엄 파일 있으면 83) 템플릿, in-process MCP 도구 7종, `<file>` 블록 파서, 정적 검사, esbuild 컴파일, Self-Heal 1회, SSE 진행률 |
+| 에디터 | 채팅 수정, 실시간 미리보기(데스크톱/모바일), 코드 트리, 앱 DB 뷰어/초기화, 버전 히스토리·복원, 퍼블리시 |
+| 어드민 | 가입·MRR·생성 성공률·크레딧 흐름, 14일/6개월 차트, 사용자 플랜·크레딧·정지 조정, 퍼블리시 관리, 헬스 |
+| 보안 | CSP·HSTS·nosniff·frame-ancestors, SSRF 차단 web_fetch, 입력 검증, 레이트리밋, 감사 로그, 시크릿 환경변수 분리 |
+
+## 로컬 실행
+
+```bash
+# 1) Python 의존성
+pip install -r requirements.txt
+
+# 2) 생성 앱 빌드 런타임 (esbuild + React + 아이콘 shim)
+cd runtime
+npm install --omit=dev esbuild@0.24.2 react@18.3.1 react-dom@18.3.1
+cp -r lucide-shim node_modules/lucide-react
+cd ..
+
+# 3) 기동 (mock 생성기 + 데모 시드)
+MB_NODE_BIN=$(command -v node) sh scripts/dev.sh
+# → http://127.0.0.1:8090
+```
+
+실제 모델로 생성하려면:
+
+```bash
+export MB_PROVIDER=gateway
+export MB_GATEWAY_KEY=moon_sk_...            # 서버에만 보관
+export MB_GATEWAY_URL=https://oracle.moonnote.top/xingchi/v1/responses
+export MB_MODEL=gpt-6.3-astra
+export MB_REASONING_EFFORT=max
+```
+
+## 검증
+
+```bash
+python3 -m pytest                       # 61 tests: 인증·IDOR·크레딧·결제·퍼블리시·앱DB·어드민·보안·빌드
+python3 server/tools/e2e.py http://127.0.0.1:8090   # 실서버 20단계 E2E
+python3 scripts/verify_ui.py http://127.0.0.1:8090 /workspace/tmp/shots  # Playwright 1440/390
+```
+
+Playwright는 시스템 라이브러리가 필요하다. 이 환경에서는:
+
+```bash
+export LD_LIBRARY_PATH=/workspace/.local/chromedeps/root/usr/lib/x86_64-linux-gnu:/workspace/.libs/lib
+```
+
+## 배포
+
+### Render (권장)
+
+1. `render.yaml`을 Blueprint로 연결한다. Docker 이미지가 Node+Python을 함께 설치한다.
+2. `MB_SECRET_KEY`는 자동 생성되고, `MB_BASE_URL`·`MB_GATEWAY_KEY`·`MB_ADMIN_EMAILS`를 채운다.
+3. 디스크 `/app/data`(5GB)에 SQLite·빌드 산출물이 남는다. **uvicorn worker는 1개**여야 한다(인메모리 job 큐).
+4. 헬스체크 `/healthz`, 첫 배포 후 `MB_SEED_DEMO=0` 유지.
+
+### 오라클 VM (nginx 리버스 프록시)
+
+```bash
+git clone <repo> /opt/moon-builder-cloud && cd /opt/moon-builder-cloud
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+(cd runtime && npm install --omit=dev esbuild@0.24.2 react@18.3.1 react-dom@18.3.1 && cp -r lucide-shim node_modules/lucide-react)
+cp .env.example .env   # 값 채우기 (MB_ENV=prod, MB_COOKIE_SECURE=1)
+.venv/bin/python -m server.run    # systemd 권장 (Restart=always, EnvironmentFile=/opt/.../.env)
+```
+
+nginx:
+
+```nginx
+location / {
+  proxy_pass http://127.0.0.1:8090;
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_buffering off;          # SSE 진행률
+  proxy_read_timeout 900s;
+  client_max_body_size 3m;
+}
+```
+
+### Docker
+
+```bash
+docker build -t moon-builder-cloud .
+docker run -p 8080:8080 -v mbc-data:/app/data \
+  -e MB_ENV=prod -e MB_SECRET_KEY=... -e MB_BASE_URL=https://... \
+  -e MB_PROVIDER=gateway -e MB_GATEWAY_KEY=... moon-builder-cloud
+```
+
+## 보안 검토
+
+`docs/review-security.md`(max 추론 최종 검토)와 `docs/SECURITY-FIXES.md`(조치 내역)를 함께 본다.
+치명 5건(생성 앱 동일 출처, 관리자 자동 승격, 운영 데모 시드, 공개 앱 데이터 파괴, 운영 sandbox 결제)은 모두 차단했다.
+
+## 구조
+
+```
+server/app/        config·db·security·auth·billing·projects·appdb·generation·admin·site·seed
+server/build.mjs   esbuild 번들러 (React/TSX → app.js/app.css)
+server/replay/     Mock 생성 결과(실제 빌드되는 학습 기록 앱)
+web/               SPA (index.html, app.css, app.js, pages/*.js)
+runtime/           esbuild·react·react-dom·lucide shim
+data/              SQLite, builds/, work/  (배포 시 볼륨)
+```
+
+## 운영 메모
+
+- **시크릿**: `MB_GATEWAY_KEY`, Stripe/Toss 키는 서버 환경변수에만 두고 클라이언트로 보내지 않는다.
+- **프록시 신뢰**: `MB_FORWARDED_ALLOW_IPS`(기본 127.0.0.1). 레이트리밋은 `X-Forwarded-For` 첫 IP를 쓴다.
+- **백업**: `data/moon-builder-cloud.sqlite`(WAL)와 `data/builds/`를 함께 백업한다.
+- **확장**: 생성 job 큐가 프로세스 메모리에 있으므로 수평 확장 시 Redis 큐로 바꿔야 한다. 현재는 단일 워커 전제.
+- **퍼블리시 앱 DB**: 공개 앱이 직접 쓰는 API는 앱별 공개 키로 격리하고, IP 레이트리밋·앱당 4MB/4,000건 쿼터를 건다.
+- **데모 시드**: 운영(`MB_ENV=prod`)에서는 `MB_SEED_DEMO=1`이어도 기본적으로 실행하지 않는다(고정 비밀번호 계정). `MB_ALLOW_DEMO_SEED=1`을 명시해야 한다.
+- **생성 앱 격리**: 퍼블리시/미리보기 문서는 CSP `sandbox allow-scripts`로 불투명 출처에서 실행된다. 생성 앱은 빌더 쿠키·API에 접근할 수 없고, 앱 데이터는 공개 키 기반 `/api/public/apps`로만 읽고 쓴다. 공개 API는 전체 삭제·초기화를 허용하지 않는다.
+- **결제**: 운영에서는 `MB_ALLOW_SANDBOX_PAYMENTS=0`으로 테스트 카드 결제를 막는다. Stripe/Toss 키가 없으면 유료 전환이 503으로 실패한다.
