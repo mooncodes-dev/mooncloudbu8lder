@@ -1,3 +1,5 @@
+import { previewMarkup, wirePreview, KIND_LABEL } from './template-preview.js';
+
 export default async function render(root, ctx) {
   const { api, esc, fmt, icon, shell, bindShell, navigate, toast, modal, closeModal, confirmDialog } = ctx;
   const e = value => esc(String(value ?? ''));
@@ -79,7 +81,9 @@ export default async function render(root, ctx) {
       ]);
       if (!current()) return;
       items = projects.items;
-      templates = catalog.templates.slice(0, 8);
+      const catalogTemplates = catalog.templates || [];
+      const examples = catalogTemplates.filter(t => t.category === 'industry').slice(0, 2);
+      templates = [...examples, ...catalogTemplates.filter(t => t.category !== 'industry').slice(0, 6)];
       draw(account);
     } catch (error) {
       if (current()) page.innerHTML = `<div class="panel"><div class="empty" role="alert">
@@ -130,8 +134,10 @@ export default async function render(root, ctx) {
         <div class="row-between"><strong>템플릿 (선택)</strong>
           <a class="small" href="/app/templates" data-templates>템플릿 전체 보기</a></div>
         <div class="tpl-picker">${templates.map((t, i) => `<button class="tpl-pick" type="button" data-template="${i}" aria-pressed="false">
-          <span class="tpl-icon">${/^[a-z][\w-]*$/i.test(t.icon || '') ? icon(t.icon, 18) : e(t.icon)}</span>
-          ${e(t.title)}<span hidden aria-hidden="true">✓</span></button>`).join('')}</div>
+          <span class="tpl-icon">${/^[a-z][\w-]*$/i.test(t.icon || '') ? icon(t.icon, 22) : e(t.icon)}</span>
+          <span class="tpl-pick-text"><b>${e(t.title)}</b><i>${e(KIND_LABEL[t.kind] || '앱')}</i></span>
+        </button>`).join('')}</div>
+        <div class="tpl-example" data-example hidden></div>
         <div class="small danger" role="alert" hidden></div>
       </div>
       <div class="modal-actions"><button class="btn btn-quiet" type="button" data-cancel>취소</button>
@@ -161,9 +167,25 @@ export default async function render(root, ctx) {
       picks.forEach((pick, i) => {
         const selected = templates[i].id === templateId;
         pick.setAttribute('aria-pressed', String(selected));
-        pick.classList.toggle('btn-primary', selected);
-        pick.lastElementChild.hidden = !selected;
+        pick.classList.toggle('is-on', selected);
       });
+      const example = form.querySelector('[data-example]');
+      if (!example) return;
+      if (!templateId) { example.hidden = true; example.innerHTML = ''; return; }
+      const picked = templates[button.dataset.template];
+      example.innerHTML = `<div class="tpl-example-head"><strong>예시 화면</strong>
+        <span class="small muted">${e(picked.title)}</span>
+        <a class="small" href="/app/templates" data-templates>템플릿 전체 보기</a></div>
+        <div class="tpl-example-body">${previewMarkup(picked)}</div>`;
+      example.hidden = false;
+      example.scrollIntoView({ block: 'nearest' });
+      example.querySelector('[data-templates]')?.addEventListener('click', event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        closeModal();
+        navigate('/app/templates');
+      });
+      wirePreview(example);
     }));
     form.addEventListener('submit', async event => {
       event.preventDefault();

@@ -92,7 +92,7 @@ export default async function render(root, ctx) {
           <div class="bar" style="width:${42 + i * 5}%"></div>
           ${[0, 1, 2].map(n => `<div class="rowmini"><span style="width:${30 + (i * 17 + n * 23) % 50}%"></span><span></span></div>`).join('')}
         </div>
-        <div class="tpl-body"><span class="tpl-icon" aria-hidden="true">0${i + 1}</span>
+        <div class="tpl-body"><span class="tpl-icon tpl-icon-sm" aria-hidden="true">0${i + 1}</span>
           <div><h3>${safe(item.title)}</h3><p>${safe(gallery ? item.description : item.desc)}</p>
           ${meta ? `<span class="small muted">${meta}</span>` : ''}</div></div>
       </a>`

@@ -1,3 +1,5 @@
+import { previewMarkup, infoMarkup, wirePreview, thumbMarkup, KIND_LABEL } from './template-preview.js';
+
 export default async function render(root, ctx) {
   const { api, esc, icon, shell, bindShell, navigate, modal, closeModal } = ctx;
   const e = value => esc(String(value ?? ''));
@@ -9,39 +11,7 @@ export default async function render(root, ctx) {
   let active = true;
   const current = () => active && root.contains(page);
 
-  function thumbnail(kind) {
-    const bar = (width, height = 8) => `<div class="rowmini bar" style="width:${width}%;height:${height}px"></div>`;
-    const row = content => `<div class="row">${content}</div>`;
-    const boxes = (n, height) => `<div class="boxrow row">${bar(100 / n, height).repeat(n)}</div>`;
-    let content;
-    switch (kind) {
-      case 'dashboard':
-        content = bar(38) + bar(76) + boxes(3, 36);
-        break;
-      case 'list':
-        content = [82, 62, 75, 55].map(width => row(bar(7, 11) + bar(width))).join('');
-        break;
-      case 'kanban':
-        content = row([28, 18, 34].map(height =>
-          `<div class="grow">${bar(68)}${bar(100, height)}${bar(100, 48 - height)}</div>`).join(''));
-        break;
-      case 'landing':
-        content = row(`<div class="grow">${bar(85, 13)}${bar(100, 6)}${bar(48, 16)}</div>${bar(37, 57)}`);
-        break;
-      case 'form':
-        content = (bar(28, 5) + bar(100, 14)).repeat(2) + bar(40, 12);
-        break;
-      case 'chat':
-        content = bar(58, 16) + row(`<span class="grow"></span>${bar(65, 16)}`) + bar(44, 16);
-        break;
-      case 'calendar':
-        content = bar(35) + boxes(7, 10).repeat(4);
-        break;
-      default:
-        content = bar(48, 12) + bar(92) + bar(72) + bar(80);
-    }
-    return `<div class="tpl-thumb" aria-hidden="true"><div style="width:100%">${content}</div></div>`;
-  }
+  const livePath = template => (/^\/p\/[a-z0-9-]+\/$/i.test(String(template?.liveUrl || '')) ? template.liveUrl : '');
 
   function dialog(title, body, wide = false) {
     const host = modal(`<div class="modal-head"><h2>${e(title)}</h2>
@@ -64,6 +34,48 @@ export default async function render(root, ctx) {
       closeModal();
       navigate('/app/billing');
     });
+  }
+
+  /* 템플릿 예시 — 라이브 예시는 실제 앱, 나머지는 예시 데이터로 그린 화면 */
+  function preview(template) {
+    const live = livePath(template);
+    const host = modal(`<div class="modal-head pv-head">
+      <div class="grow"><h2>${e(template.title)}</h2>
+        <p class="small muted">${e(template.desc)}</p></div>
+      <button class="icon-btn" type="button" data-dismiss-template aria-label="닫기">${icon('x', 18)}</button></div>
+      <div class="modal-body pv-modal">
+        <div class="pv-switch" role="tablist" aria-label="템플릿 보기">
+          <button class="pv-tab is-on" type="button" role="tab" aria-selected="true" data-pane="preview">
+            ${live ? '라이브 예시' : '예시 화면'}</button>
+          <button class="pv-tab" type="button" role="tab" aria-selected="false" data-pane="info">템플릿 정보</button>
+        </div>
+        <div data-panel="preview">${previewMarkup(template)}</div>
+        <div data-panel="info" hidden>${infoMarkup(template)}</div>
+      </div>
+      <div class="modal-actions pv-actions">
+        <span class="small muted grow">${live
+          ? '실제로 만든 앱입니다. 스크롤과 버튼이 그대로 동작합니다.'
+          : '예시 데이터로 그린 화면입니다. 시작하면 같은 구조로 만들어집니다.'}</span>
+        ${live ? `<a class="btn btn-quiet" href="${e(live)}" target="_blank" rel="noopener noreferrer">새 창으로 열기</a>` : ''}
+        <button class="btn btn-primary" type="button" data-start-template>이 템플릿으로 시작</button>
+      </div>`, { wide: true });
+    const box = host?.querySelector ? host : document;
+    box.querySelector('.modal')?.classList.add('modal-xl');
+    box.querySelector('[data-dismiss-template]').addEventListener('click', () => closeModal());
+    box.querySelector('[data-start-template]').addEventListener('click', () => {
+      closeModal();
+      start(template);
+    });
+    box.querySelectorAll('[data-pane]').forEach(tab => tab.addEventListener('click', () => {
+      const name = tab.dataset.pane;
+      box.querySelectorAll('[data-pane]').forEach(other => {
+        const on = other === tab;
+        other.classList.toggle('is-on', on);
+        other.setAttribute('aria-selected', String(on));
+      });
+      box.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = panel.dataset.panel !== name; });
+    }));
+    wirePreview(box.querySelector('[data-panel="preview"]'));
   }
 
   function start(template) {
@@ -116,6 +128,60 @@ export default async function render(root, ctx) {
     prompt.focus();
   }
 
+  function symbolOf(template, size = 22) {
+    const glyph = String(template.icon || '');
+    return /^[a-z][\w-]*$/i.test(glyph) ? icon(glyph, size) : e(glyph || '◇');
+  }
+
+  function card(template, i, label) {
+    const live = livePath(template);
+    return `<article class="tp-card" data-index="${i}">
+      <button class="tp-open" type="button" data-preview="${i}" aria-label="${e(template.title)} 예시 보기">
+        ${thumbMarkup(template, label)}
+      </button>
+      <div class="tp-body">
+        <div class="tp-title">
+          <span class="tpl-icon" aria-hidden="true">${symbolOf(template)}</span>
+          <div class="grow">
+            <h3>${e(template.title)}</h3>
+            <p class="muted">${e(template.desc)}</p>
+          </div>
+        </div>
+        <div class="tp-meta">
+          <span class="badge">${e(label || '기타')}</span>
+          <span>${e(KIND_LABEL[template.kind] || '앱')}</span>
+          ${template.badge ? `<span class="badge warn">${e(template.badge)}</span>` : ''}
+          ${live ? '<span class="badge ok">라이브 예시</span>' : ''}
+        </div>
+        <div class="tp-actions">
+          <button class="btn btn-quiet" type="button" data-preview="${i}">${icon('eye', 16)} 예시 보기</button>
+          <button class="btn btn-primary" type="button" data-start="${i}">이 템플릿으로 시작</button>
+        </div>
+      </div>
+    </article>`;
+  }
+
+  function liveBand(templates, indexes, labels) {
+    if (!indexes.length) return '';
+    return `<section class="tp-band">
+      <div class="row-between wrap">
+        <div><h2 class="tp-band-title">실제로 만든 예시 ${indexes.length}개</h2>
+          <p class="muted small">눌러서 라이브 앱을 그대로 확인해 보세요. 마음에 들면 같은 구조로 바로 만들 수 있습니다.</p></div>
+        <a class="btn btn-quiet btn-sm" href="/explore" data-link>퍼블리시된 앱 더 보기</a>
+      </div>
+      <div class="tp-bandgrid">${indexes.map(i => `
+        <article class="tp-livecard">
+          <button class="tp-liveopen" type="button" data-preview="${i}">
+            <span class="tp-livelogo">${symbolOf(templates[i])}</span>
+            <span class="tp-liveinfo"><strong>${e(templates[i].title)}</strong>
+              <span>${e(labels.get(String(templates[i].category?.id ?? templates[i].category ?? '')) || '업종')} · 라이브</span></span>
+          </button>
+          <a class="tp-livelink" href="${e(livePath(templates[i]))}" target="_blank" rel="noopener noreferrer"
+            aria-label="${e(templates[i].title)} 새 창으로 열기">${icon('external', 15)}</a>
+        </article>`).join('')}</div>
+    </section>`;
+  }
+
   function show({ templates, categories = [] }) {
     const categoryId = template => String(template.category?.id ?? template.category ?? '');
     const labels = new Map(categories.map(category => [String(category.id), category.label]));
@@ -124,34 +190,31 @@ export default async function render(root, ctx) {
       if (id && !labels.has(id)) labels.set(id, template.category?.label || id);
     }
     const filters = [['', '전체'], ...labels];
+    const liveIndexes = templates.map((template, i) => (livePath(template) ? i : -1)).filter(i => i >= 0);
     let selected = '';
     page.innerHTML = `<div class="page-head">
       <div><h1>템플릿 ${count(templates.length)}개</h1>
-        <p class="muted">필요한 화면을 고르면 프롬프트가 채워집니다. 그대로 만들거나 고쳐서 시작하세요.</p></div>
+        <p class="muted">예시를 먼저 눌러 보세요. 화면이 마음에 들면 그대로 시작하거나 고쳐서 시작하면 됩니다.</p></div>
       <label class="searchbox">${icon('search', 17)}<input type="search" placeholder="템플릿 검색" aria-label="템플릿 검색"></label>
     </div>
-    <div class="chips" role="group" aria-label="카테고리">${filters.map(([, label], i) =>
-      `<button type="button" class="chip" data-filter="${i}">${e(label)} <span></span></button>`).join('')}</div>
-    <div class="card-grid"></div>
+    ${liveBand(templates, liveIndexes, labels)}
+    <div class="chips" role="group" aria-label="카테고리">${filters.map(([, fLabel], i) =>
+      `<button type="button" class="chip" data-filter="${i}">${e(fLabel)} <span></span></button>`).join('')}</div>
+    <div class="tp-grid"></div>
     <div class="panel" data-empty hidden><div class="empty" role="status"><h2>일치하는 템플릿이 없습니다</h2>
       <p class="muted">다른 검색어나 카테고리를 선택해 보세요.</p>
       <button class="btn btn-quiet" data-reset>필터 초기화</button></div></div>`;
     const input = page.querySelector('input');
     const chips = page.querySelectorAll('[data-filter]');
-    const grid = page.querySelector('.card-grid');
+    const grid = page.querySelector('.tp-grid');
     const empty = page.querySelector('[data-empty]');
     const entries = templates.map((template, i) => {
-      const { title, desc, prompt, collections, icon: glyph, kind } = template;
+      const { title, desc, prompt } = template;
       const id = categoryId(template);
-      const symbol = /^[a-z][\w-]*$/i.test(glyph || '') ? icon(glyph, 18) : e(glyph || '◇');
-      const html = `<button type="button" class="tpl-card" data-index="${i}">
-        ${thumbnail(kind)}<div class="tpl-body">
-          <div class="row"><span class="tpl-icon">${symbol}</span><h3>${e(title)}</h3></div>
-          <p class="muted">${e(desc)}</p>
-          <div class="tpl-meta"><span class="badge">${e(labels.get(id) || '기타')}</span>
-            <span>컬렉션 ${count(collections?.length ?? 0)}개</span></div>
-        </div></button>`;
-      return { id, html, search: [title, desc, prompt].join(' ').toLowerCase() };
+      return {
+        id, html: card(template, i, labels.get(id) || '기타'),
+        search: [title, desc, prompt, template.kind].join(' ').toLowerCase(),
+      };
     });
 
     function update() {
@@ -173,10 +236,20 @@ export default async function render(root, ctx) {
       update();
     }));
     input.addEventListener('input', update);
-    grid.addEventListener('click', event => {
-      const card = event.target.closest('[data-index]');
-      if (card) start(templates[card.dataset.index]);
-    });
+    const onPick = event => {
+      const look = event.target.closest('[data-preview]');
+      if (look) {
+        const template = templates[Number(look.dataset.preview)];
+        if (template) preview(template);
+        return;
+      }
+      const go = event.target.closest('[data-start]');
+      if (go) {
+        const template = templates[Number(go.dataset.start)];
+        if (template) start(template);
+      }
+    };
+    for (const host of [page.querySelector('.tp-band'), grid]) host?.addEventListener('click', onPick);
     page.querySelector('[data-reset]').addEventListener('click', () => {
       input.value = selected = '';
       update();

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-12",
+  "updatedAt": "2026-12-15",
   "source": "codex(gpt-6.2-sol) 1차 토론 + 2차 브리프 요구 반영",
   "categories": [
     {
@@ -26,6 +26,10 @@
     {
       "id": "tool",
       "label": "실용 도구"
+    },
+    {
+      "id": "industry",
+      "label": "업종·매장"
     }
   ],
   "kinds": [
@@ -45,6 +49,146 @@
     "links"
   ],
   "templates": [
+    {
+      "id": "cafe-landing",
+      "category": "industry",
+      "title": "카페 메뉴·스탬프",
+      "desc": "메뉴판·스탬프 적립·오시는 길 한 페이지",
+      "icon": "☕",
+      "kind": "landing",
+      "liveUrl": "/p/cafe-onnal/",
+      "collections": [
+        "menu_items",
+        "stamp_cards"
+      ],
+      "prompt": "동네 카페 한 페이지 앱을 만들어줘. 첫 화면은 가게 이름·한 줄 소개·대표 사진 자리, 그 아래 대표 메뉴 3개와 전체 메뉴표(이름·가격·설명)를 보여줘. 스탬프 카드 섹션에서 10잔 적립을 안내하고, 오시는 길에 주소·영업시간·전화번호를 넣어. 모바일에서 메뉴가 한 열로 쌓이고 글자가 작아지지 않게 해. 서버 DB(db.ts)에 menu_items(name, price, description, category)와 stamp_cards(phone, count)를 저장하고, 없는 항목은 빈 상태 안내로 처리해."
+    },
+    {
+      "id": "salon-landing",
+      "category": "industry",
+      "title": "미용실 시술 안내·예약",
+      "desc": "시술 메뉴·가격·예약 신청",
+      "icon": "✂️",
+      "kind": "landing",
+      "liveUrl": "/p/salon-dodam/",
+      "collections": [
+        "services",
+        "bookings"
+      ],
+      "prompt": "헤어·네일 살롱 소개 앱을 만들어줘. 시술 메뉴를 컷·펌·컬러·네일로 나눠 가격과 소요 시간을 표로 보여주고, 디자이너 소개와 예약 신청 폼(이름·연락처·희망 시술·희망 날짜)을 한 페이지에 담아줘. 예약 신청은 bookings(name, phone, service, date, memo)에 저장하고 접수되면 안내 문구를 보여줘. 오시는 길과 주차 안내를 마지막에 넣고, 모바일에서는 메뉴 표를 카드로 바꿔 보여줘."
+    },
+    {
+      "id": "tax-office",
+      "category": "industry",
+      "title": "세무사 사무소",
+      "desc": "업무 안내·세금 계산기·상담 예약",
+      "icon": "🧾",
+      "kind": "landing",
+      "liveUrl": "/p/tax-hangyeol/",
+      "collections": [
+        "services",
+        "inquiries"
+      ],
+      "prompt": "세무사 사무소 한 페이지 앱을 만들어줘. 업무 안내(부가세·종합소득세·기장·양도세)를 카드로 보여주고, 간단한 부가세 계산기(공급가액 입력 → 부가세·합계)를 넣어. 상담 예약 폼(이름·연락처·상담 분야·희망 시간)은 inquiries에 저장하고 접수 완료 메시지를 보여줘. 사무소 주소·업무 시간·전화번호를 넣고, 세무 신고 기한이 지나면 계산기 위에 안내 배너를 띄워. 모바일에서 표가 가로로 넘치지 않게 해."
+    },
+    {
+      "id": "pilates-studio",
+      "category": "industry",
+      "title": "필라테스 스튜디오",
+      "desc": "시간표·수업 안내·체험 신청",
+      "icon": "🧘",
+      "kind": "landing",
+      "liveUrl": "/p/pilates-gyeol/",
+      "collections": [
+        "classes",
+        "trials"
+      ],
+      "prompt": "기구 필라테스 스튜디오 앱을 만들어줘. 요일×시간 시간표를 표로 보여주고 수업별 정원과 남은 자리를 표시해. 수업 소개(그룹 5:1·개인 PT)와 가격을 카드로, 체험 수업 신청 폼(이름·연락처·희망 시간)을 한 페이지에 담아줘. 신청은 trials에 저장하고 정원이 차면 대기로 안내해. 주소·운영 시간·주차 안내를 넣고 모바일에서는 시간표를 요일별 목록으로 바꿔 보여줘."
+    },
+    {
+      "id": "dental-clinic",
+      "category": "industry",
+      "title": "치과 진료 안내",
+      "desc": "진료 안내·비용·초진 예약",
+      "icon": "🦷",
+      "kind": "landing",
+      "liveUrl": "/p/dental-onyou/",
+      "collections": [
+        "treatments",
+        "appointments"
+      ],
+      "prompt": "동네 치과 소개 앱을 만들어줘. 진료 항목(충치 치료·스케일링·임플란트·교정)을 비용 범위와 함께 표로 보여주고, 진료 시간과 초진 예약 폼(이름·연락처·증상·희망 날짜)을 넣어. 예약은 appointments에 저장하고 접수 안내 문구를 보여줘. 오시는 길·주차·보험 적용 안내를 마지막 섹션에 넣고, 비용은 \"8만원~\"처럼 범위로 표시해 오해를 줄여. 모바일에서 표를 카드로 바꿔 보여줘."
+    },
+    {
+      "id": "academy-page",
+      "category": "industry",
+      "title": "학원 커리큘럼",
+      "desc": "커리큘럼·시간표·상담 신청",
+      "icon": "🎓",
+      "kind": "landing",
+      "liveUrl": "/p/academy-bridge/",
+      "collections": [
+        "courses",
+        "consultations"
+      ],
+      "prompt": "초중등 영어학원 소개 앱을 만들어줘. 학년별 커리큘럼(초등부·중등부)을 단계별로 보여주고, 반별 시간표와 정원을 표로 넣어. 상담 신청 폼(학생 이름·학년·연락처·희망 시간)은 consultations에 저장하고 접수 완료를 보여줘. 학원 위치·셔틀 안내·수강료 안내를 넣고, 모바일에서는 커리큘럼을 세로 단계로 보여줘."
+    },
+    {
+      "id": "studio-portfolio",
+      "category": "industry",
+      "title": "디자이너 포트폴리오",
+      "desc": "작업 사례·경력·견적 문의",
+      "icon": "🎨",
+      "kind": "landing",
+      "liveUrl": "/p/studio-munui/",
+      "collections": [
+        "projects",
+        "inquiries"
+      ],
+      "prompt": "브랜드·웹 디자이너 포트폴리오 앱을 만들어줘. 대표 작업 4개를 큰 카드로 보여주고 각 카드에 프로젝트명·기간·맡은 역할을 적어. 경력 타임라인과 사용 도구, 견적 문의 폼(이름·연락처·프로젝트 종류·예산 범위)을 한 페이지에 담아줘. 문의는 inquiries에 저장하고 접수 안내를 보여줘. 이미지가 없을 때는 회색 자리표시자 대신 프로젝트 이름이 크게 보이는 카드로 대체해."
+    },
+    {
+      "id": "izakaya-page",
+      "category": "industry",
+      "title": "식당 모바일 메뉴판",
+      "desc": "메뉴·단체 예약·오시는 길",
+      "icon": "🍶",
+      "kind": "landing",
+      "liveUrl": "/p/izakaya-soban/",
+      "collections": [
+        "menu_items",
+        "reservations"
+      ],
+      "prompt": "이자카야 모바일 메뉴판 앱을 만들어줘. 메뉴를 안주·사시미·사케·세트로 나눠 이름·가격·설명을 보여주고 인기 메뉴에 표시를 해. 단체 예약 폼(이름·연락처·인원·날짜·시간)은 reservations에 저장하고 8인 이상은 전화 안내를 함께 보여줘. 영업시간·휴무·주소·오시는 길을 마지막에 넣고, 모바일에서 손가락으로 누르기 좋은 크기로 만들어줘."
+    },
+    {
+      "id": "interior-page",
+      "category": "industry",
+      "title": "인테리어 사례·상담",
+      "desc": "시공 사례·평수별 견적·실측 신청",
+      "icon": "🏠",
+      "kind": "landing",
+      "liveUrl": "/p/interior-gongganjip/",
+      "collections": [
+        "cases",
+        "estimates"
+      ],
+      "prompt": "인테리어·리모델링 업체 앱을 만들어줘. 시공 사례를 공간별(거실·주방·욕실)로 보여주고 평수와 공사 범위를 함께 적어. 평수별 예상 비용 표와 실측 상담 신청 폼(이름·연락처·주소·평수·희망 시기)을 넣어. 신청은 estimates에 저장하고 접수 안내를 보여줘. 공정 순서와 소요 기간을 단계로 보여주고, 모바일에서 사례 카드가 한 열로 쌓이게 해."
+    },
+    {
+      "id": "invitation-page",
+      "category": "industry",
+      "title": "모바일 초대장",
+      "desc": "일시·장소·참석 답변(RSVP)",
+      "icon": "💌",
+      "kind": "landing",
+      "liveUrl": "/p/invite-moa/",
+      "collections": [
+        "events",
+        "rsvps"
+      ],
+      "prompt": "모바일 초대장 앱을 만들어줘. 첫 화면에 행사 이름·날짜·장소를 크게 보여주고, 아래에 인사말과 약도, 참석 여부 답변 폼(이름·참석 여부·동반 인원·전달할 말)을 넣어. 답변은 rsvps(name, attending, guests, message)에 저장하고 참석 인원 합계를 보여줘. 지도는 주소 텍스트와 길찾기 링크로 대신하고, 모바일 화면에서 글자가 넘치지 않게 해."
+    },
     {
       "id": "budget-tracker",
       "category": "life",
