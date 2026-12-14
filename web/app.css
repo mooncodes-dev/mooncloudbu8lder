@@ -293,7 +293,7 @@ textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
 .page-head p { color: var(--muted); font-size: 14px; margin-top: 5px; }
 
 /* 패널·카드·표 */
-.panel { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 20px 22px; display: grid; gap: 14px; }
+.panel { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 20px 22px; display: grid; gap: 14px; align-content: start; }
 .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .panel-head h2 { font-size: 16px; }
 .panel.flush { padding: 0; overflow: hidden; }
