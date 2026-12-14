@@ -48,6 +48,7 @@ def _insert_user(key: str) -> dict:
         "id": uid, "email": email, "name": name,
         "password_hash": security.hash_password(password),
         "role": role, "plan": plan, "credits": credits, "status": "active",
+        "referral_code": db.new_referral_code(),
         "created_at": now - (14 - list(DEMO).index(key)) * 86_400_000, "updated_at": now,
         "last_login_at": now - 3600_000,
     })

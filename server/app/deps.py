@@ -39,6 +39,7 @@ def user_public(row: dict[str, Any]) -> dict[str, Any]:
         "plan": row["plan"],
         "credits": int(row.get("credits") or 0),
         "status": row["status"],
+        "referralCode": row.get("referral_code") or "",
         "createdAt": int(row.get("created_at") or 0),
         "lastLoginAt": row.get("last_login_at"),
     }

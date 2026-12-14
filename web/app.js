@@ -136,6 +136,7 @@ const PATHS = {
   refresh: 'M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15',
   wand: 'm15 4 5 5M13.5 6.5 4 16v4h4l9.5-9.5M6 3v3M4.5 4.5h3M18 15v3M16.5 16.5h3',
   send: 'm22 2-7 20-4-9-9-4z',
+  share: 'M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M12 3v12M8 7l4-4 4 4',
   shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
   info: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01',
 };
@@ -252,6 +253,7 @@ export function confirmDialog(first, message, label, danger) {
 const NAV = [
   { href: '/app', label: '내 앱', icon: 'grid', match: (p) => p === '/app' || p.startsWith('/app/projects') },
   { href: '/app/templates', label: '템플릿', icon: 'layers' },
+  { href: '/app/partner', label: '파트너', icon: 'share' },
   { href: '/app/billing', label: '요금·크레딧', icon: 'credit' },
 ];
 
@@ -313,6 +315,7 @@ const routes = [
   ['/explore', 'explore'],
   ['/app', 'dashboard', { protected: true }],
   ['/app/templates', 'templates', { protected: true }],
+  ['/app/partner', 'partner', { protected: true }],
   ['/app/billing', 'billing', { protected: true }],
   ['/app/projects/:id', 'editor', { protected: true }],
   ['/admin', 'admin', { protected: true, admin: true }],
@@ -351,7 +354,13 @@ function setActive() {
   const path = location.pathname.replace(/\/$/, '') || '/';
   document.querySelectorAll('[data-link]').forEach((link) => {
     const href = link.getAttribute('href')?.replace(/\/$/, '') || '';
-    if (href && (path === href || (href !== '/' && path.startsWith(href + '/')))) link.classList.add('is-active');
+    if (!href) return;
+    // '/app' 처럼 허브 링크가 하위 화면(/app/partner)까지 활성으로 잡히지 않게 항목별 규칙을 쓴다.
+    const item = NAV.find((entry) => entry.href === href);
+    const on = item?.match
+      ? item.match(path)
+      : path === href || (href !== '/' && path.startsWith(href + '/'));
+    link.classList.toggle('is-active', on);
   });
 }
 
@@ -446,6 +455,22 @@ function bindLinks() {
 window.addEventListener('popstate', () => { render(); });
 
 /* ── 부트스트랩 ──────────────────────────────────────────────────────── */
+
+const REF_RE = /^[A-Za-z0-9]{4,16}$/;
+
+function captureReferral() {
+  // ?ref=CODE 로 들어온 방문자의 코드를 저장해 두고, 나중에 가입할 때 사용한다.
+  let code = new URLSearchParams(location.search).get('ref') || '';
+  code = code.trim().toUpperCase();
+  if (!code) {
+    try { return localStorage.getItem('mb_ref') || ''; } catch { return ''; }
+  }
+  if (!REF_RE.test(code)) return '';
+  try { localStorage.setItem('mb_ref', code); } catch { /* 저장할 수 없으면 이번 방문만 */ }
+  return code;
+}
+
+export const referralCode = captureReferral();
 
 (async function boot() {
   try { state.config = await api('/api/public/config').catch(() => null); } catch {}

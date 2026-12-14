@@ -68,10 +68,17 @@ PLANS: dict[str, dict] = {
 }
 PLAN_ORDER = ("free", "pro", "studio")
 PAID_PLANS = ("pro", "studio")
+# 파트너(추천) 프로그램 — 1단계 직접 추천만 인정한다.
+PARTNER_RATE_DEFAULT = 25
+PARTNER_RATE_MIN = 20
+PARTNER_RATE_MAX = 35
+PARTNER_RATE_STEPS = (20, 25, 30, 35)
+PAYOUT_MIN_CENTS = 1000  # $10 이상부터 정산 요청 가능
 RESERVED_SLUGS = {
     "app", "admin", "api", "assets", "login", "signup", "pricing", "terms", "privacy",
     "checkout", "p", "preview", "explore", "health", "static", "receipts", "og", "about",
     "blog", "docs", "help", "support", "status", "www", "mail", "cdn", "builder",
+    "partner", "referral", "ref",
 }
 
 
@@ -109,6 +116,10 @@ class Settings:
     toss_webhook_secret: str = ""
     mock_delay: float = 0.35
     log_level: str = "info"
+    referral_enabled: bool = True
+    referral_bonus_credits: int = 10
+    partner_rate: int = PARTNER_RATE_DEFAULT
+    payout_min_cents: int = PAYOUT_MIN_CENTS
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -152,6 +163,10 @@ class Settings:
             toss_webhook_secret=_env("MB_TOSS_WEBHOOK_SECRET"),
             mock_delay=float(_env("MB_MOCK_DELAY", "0.35") or 0),
             log_level=_env("MB_LOG_LEVEL", "info"),
+            referral_enabled=_bool("MB_REFERRAL_ENABLED", True),
+            referral_bonus_credits=_int("MB_REFERRAL_BONUS_CREDITS", 10),
+            partner_rate=_int("MB_PARTNER_RATE", PARTNER_RATE_DEFAULT),
+            payout_min_cents=_int("MB_PAYOUT_MIN_CENTS", PAYOUT_MIN_CENTS),
         )
 
     def plan(self, plan_id: str) -> dict:
@@ -166,10 +181,24 @@ class Settings:
             "signupEnabled": self.signup_enabled,
             "demo": self.seed_demo,
             "model": self.model,
+            "referral": {
+                "enabled": self.referral_enabled,
+                "bonusCredits": self.referral_bonus_credits,
+                "rate": clamp_rate(self.partner_rate),
+            },
         }
 
 
 settings = Settings.from_env()
+
+
+def clamp_rate(value: object, default: int = PARTNER_RATE_DEFAULT) -> int:
+    """파트너 요율은 20~35% 사이 정수만 허용한다(설정·DB 값이 범위를 벗어나도 안전하게)."""
+    try:
+        rate = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return max(PARTNER_RATE_MIN, min(PARTNER_RATE_MAX, rate))
 
 # 파생 값 — import 시점에 한 번 계산한다.
 for _d in (settings.data_dir, settings.build_dir, settings.runtime_dir):

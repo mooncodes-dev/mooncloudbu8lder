@@ -5,6 +5,7 @@ import base64
 import calendar
 import hmac
 import json
+import logging
 import re
 import secrets
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ from .config import PAID_PLANS, PLAN_ORDER, PLANS, settings
 
 router = APIRouter(prefix="/api/billing")
 TOSS_API = "https://api.tosspayments.com/v1/payments"
+log = logging.getLogger("moon-builder-cloud.billing")
 
 
 def _post_credits(user_id, balance, delta, kind, ref_type, ref_id, note) -> int:
@@ -173,6 +175,7 @@ def _expired():
 
 def apply_paid_checkout(checkout_id, provider_ref=None):
     """결제사 확인 또는 샌드박스 검증 후 호출한다. 재전송은 기존 인보이스를 반환한다."""
+    newly_paid = None
     with db.tx():
         row = db.q1("SELECT * FROM checkout_sessions WHERE id = ?", (checkout_id,))
         if not row:
@@ -210,7 +213,18 @@ def apply_paid_checkout(checkout_id, provider_ref=None):
             user["plan_renews_at"] = int(end.timestamp() * 1000)
             db.audit(uid, "billing.paid", "invoice", iid,
                      meta={"checkoutId": checkout_id, "plan": plan["id"], "provider": row["provider"]})
-        return {"invoice": _invoice(invoice), "plan": plan, "credits": user["credits"], "user": deps.user_public(user)}
+            newly_paid = (uid, iid, int(row["amount_cents"]))
+        result = {"invoice": _invoice(invoice), "plan": plan, "credits": user["credits"],
+                  "user": deps.user_public(user)}
+    if newly_paid:
+        # 파트너 커미션은 결제 트랜잭션이 확정된 뒤에 적립한다(실패해도 결제는 유지).
+        from . import referrals  # 순환 import 방지
+
+        try:
+            referrals.award_commission(*newly_paid)
+        except Exception:  # noqa: BLE001 - 커미션 적립 실패로 결제를 되돌리지 않는다.
+            log.exception("partner commission failed for invoice %s", newly_paid[1])
+    return result
 
 
 def _unconfigured():

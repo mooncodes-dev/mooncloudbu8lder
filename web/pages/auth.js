@@ -19,6 +19,11 @@ export default async function render(root, ctx) {
 
   const signup = ctx.options.mode === 'signup'
   const next = nextPath(ctx.query)
+  const refRe = /^[A-Za-z0-9]{4,16}$/
+  const queryRef = String(ctx.query?.get?.('ref') || '').trim().toUpperCase()
+  let storedRef = ''
+  try { storedRef = (localStorage.getItem('mb_ref') || '').toUpperCase() } catch {}
+  const refCode = refRe.test(queryRef) ? queryRef : (refRe.test(storedRef) ? storedRef : '')
   const switchQuery = next === '/app' ? '' : '?next=' + encodeURIComponent(next)
   const action = signup ? '회원가입' : '로그인'
   const mark = typeof logo === 'function' ? logo() : logo
@@ -57,6 +62,12 @@ export default async function render(root, ctx) {
             ${signup ? `<div class="field">
               <label for="auth-name">이름</label>
               <input class="input" id="auth-name" name="name" autocomplete="name" required maxlength="40">
+            </div>
+            <div class="field">
+              <label for="auth-ref">초대 코드 <span class="muted">(선택)</span></label>
+              <input class="input" id="auth-ref" name="ref" maxlength="16" autocomplete="off"
+                spellcheck="false" autocapitalize="characters" value="${esc(refCode)}" placeholder="친구에게 받은 코드">
+              <span class="small muted" data-ref-hint>${refCode ? '초대 코드를 확인하는 중입니다…' : '초대 코드가 있으면 양쪽에 보너스 크레딧이 지급됩니다.'}</span>
             </div>` : ''}
             <div class="field">
               <label for="auth-email">이메일</label>
@@ -141,6 +152,37 @@ export default async function render(root, ctx) {
     submit.focus()
   })
 
+  // 초대 코드 확인: 가입을 막지 않고 안내만 한다.
+  if (signup) {
+    const refInput = field('ref')
+    const hint = root.querySelector('[data-ref-hint]')
+    let timer
+    const check = async () => {
+      const code = refInput.value.trim().toUpperCase()
+      if (!code) {
+        hint.textContent = '초대 코드가 있으면 양쪽에 보너스 크레딧이 지급됩니다.'
+        return
+      }
+      if (!refRe.test(code)) {
+        hint.textContent = '초대 코드는 영문·숫자 4~16자입니다.'
+        return
+      }
+      try {
+        const info = await api(`/api/public/referral?code=${encodeURIComponent(code)}`)
+        hint.textContent = info.valid
+          ? `${info.name}님의 초대 코드입니다. 가입하면 ${info.bonusCredits}크레딧이 함께 지급됩니다.`
+          : '사용할 수 없는 초대 코드입니다. 코드 없이 가입해도 됩니다.'
+      } catch {
+        hint.textContent = '초대 코드를 확인하지 못했습니다. 가입은 그대로 진행할 수 있습니다.'
+      }
+    }
+    refInput?.addEventListener('input', () => {
+      clearTimeout(timer)
+      timer = setTimeout(check, 400)
+    })
+    if (refCode) check()
+  }
+
   form.addEventListener('submit', async event => {
     event.preventDefault()
     if (busy) return
@@ -168,7 +210,9 @@ export default async function render(root, ctx) {
     setBusy(true)
     let result
     try {
+      const ref = signup ? field('ref').value.trim().toUpperCase() : ''
       const body = signup ? { name, email, password } : { email, password }
+      if (signup && ref) body.ref = ref
       result = await api(signup ? '/api/auth/signup' : '/api/auth/login', { method: 'POST', body })
     } catch (error) {
       setBusy(false)
@@ -185,7 +229,12 @@ export default async function render(root, ctx) {
     if (result.token) state.token = result.token
     state.limits = result.limits
     state.usage = result.usage
-    let notice = signup ? '회원가입이 완료되었습니다.' : '로그인했습니다.'
+    if (result.referral) {
+      try { localStorage.removeItem('mb_ref') } catch {}
+    }
+    let notice = result.referral
+      ? `회원가입이 완료되었습니다. 초대 보너스 ${result.referral.bonusCredits}크레딧이 지급됐습니다.`
+      : signup ? '회원가입이 완료되었습니다.' : '로그인했습니다.'
     try {
       const me = await api('/api/auth/me', { method: 'GET' })
       state.user = me.user ?? result.user

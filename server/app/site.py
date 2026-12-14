@@ -115,7 +115,8 @@ def healthz():
 
 def _published(slug: str) -> dict | None:
     return db.q1(
-        "SELECT p.*, u.plan AS owner_plan FROM projects p JOIN users u ON u.id = p.user_id "
+        "SELECT p.*, u.plan AS owner_plan, u.referral_code AS owner_code FROM projects p "
+        "JOIN users u ON u.id = p.user_id "
         "WHERE p.slug = ? AND p.published_at IS NOT NULL AND p.deleted_at IS NULL", (slug,))
 
 
@@ -136,12 +137,19 @@ def _og(slug: str, title: str, description: str) -> str:
 
 
 BADGE = """
-<a href="{base}/?utm_source=badge&utm_medium=app&utm_campaign={slug}" target="_blank" rel="noopener"
+<a href="{href}" target="_blank" rel="noopener"
    style="position:fixed;right:14px;bottom:14px;z-index:9999;display:inline-flex;align-items:center;gap:7px;
    padding:7px 11px;border:1px solid #E4E1D8;border-radius:8px;background:#FFFDF9;color:#3B3A35;
    font:12.5px/1.2 Pretendard,-apple-system,system-ui,sans-serif;text-decoration:none;box-shadow:0 2px 10px rgb(17 17 16 / 6%)">
    <span style="width:7px;height:7px;border-radius:2px;background:#1F5C48"></span>Moon Builder Cloud로 만듦</a>
 """
+
+
+def _badge_href(slug: str, code: str | None) -> str:
+    """배지 링크 — 제작자의 추천 코드를 붙여 추천 유입이 이어지게 한다."""
+    base = f"{settings.base_url}/?utm_source=badge&utm_medium=app&utm_campaign={slug}"
+    code = (code or "").strip().upper()
+    return f"{base}&ref={code}" if code.isalnum() and 4 <= len(code) <= 16 else base
 
 
 @router.get("/p/{slug}/")
@@ -158,7 +166,7 @@ def published(slug: str, request: Request):
     description = row.get("description") or f"{title} — Moon Builder Cloud로 만든 앱"
     html = html.replace("<!--MB_HEAD-->", _og(slug, title, description))
     if settings.plan(row.get("owner_plan") or "free")["badge"]:
-        html = html.replace("</body>", BADGE.format(base=settings.base_url, slug=slug) + "</body>")
+        html = html.replace("</body>", BADGE.format(href=escape(_badge_href(slug, row.get("owner_code")))) + "</body>")
     # 조회수: IP당 1시간 1회
     if not http.retry_after(f"view:{slug}:{http.client_ip(request)}", 1, 3600):
         db.x("UPDATE projects SET views = views + 1 WHERE id = ?", (row["id"],))

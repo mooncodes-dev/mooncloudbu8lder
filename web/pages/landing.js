@@ -26,6 +26,7 @@ const FAQ = [
   ['서버를 따로 준비해야 하나요?', '데이터베이스와 로그인, 호스팅이 포함됩니다. 퍼블리시하면 브라우저에서 열 수 있는 주소가 생깁니다.'],
   ['수정하기 전으로 돌아갈 수 있나요?', '버전 기록에서 이전 버전을 선택해 복원할 수 있습니다.'],
   ['내 주소로 앱을 공유할 수 있나요?', 'Pro에서는 커스텀 주소를 설정하고 앱에 표시되는 Moon Builder 배지를 제거할 수 있습니다.'],
+  ['초대해서 수익을 받을 수 있나요?', '내 추천 링크로 가입한 사람이 유료 요금제를 결제하면 결제액의 25%가 파트너 커미션으로 쌓입니다. 대시보드의 파트너 메뉴에서 링크를 복사하고 정산을 요청할 수 있습니다. 직접 추천한 1단계만 해당합니다.'],
 ]
 
 const SAMPLE_TEMPLATES = [
@@ -200,7 +201,8 @@ export default async function render(root, ctx) {
     <footer class="site-footer"><div class="container footer-grid">
       <div>${brand}<p class="small muted">Moon Builder Cloud · 대한민국</p></div>
       <nav class="footer-links" aria-label="하단 메뉴"><a href="/terms" data-link>이용약관</a><a href="/privacy" data-link>개인정보처리방침</a>
-        <a href="/explore" data-link>템플릿</a><a href="/pricing" data-link>요금제</a></nav>
+        <a href="/explore" data-link>템플릿</a><a href="/pricing" data-link>요금제</a>
+        <a href="/app/partner" data-link>파트너</a></nav>
     </div></footer>
   </div>`
 

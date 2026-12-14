@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 import threading
 import time
@@ -25,6 +26,9 @@ CREATE TABLE IF NOT EXISTS users (
   plan          TEXT NOT NULL DEFAULT 'free',
   credits       INTEGER NOT NULL DEFAULT 0,
   status        TEXT NOT NULL DEFAULT 'active',
+  referral_code TEXT,
+  referred_by   TEXT,
+  partner_rate  INTEGER NOT NULL DEFAULT 25,
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
   last_login_at INTEGER
@@ -174,6 +178,48 @@ CREATE TABLE IF NOT EXISTS app_meta (
   PRIMARY KEY (project_id, key)
 );
 
+CREATE TABLE IF NOT EXISTS referrals (
+  id            TEXT PRIMARY KEY,
+  referrer_id   TEXT NOT NULL,
+  referee_id    TEXT NOT NULL UNIQUE,
+  code          TEXT NOT NULL,
+  bonus_credits INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL,
+  converted_at  INTEGER,
+  first_invoice TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals (referrer_id, created_at DESC);
+
+-- 어필리에이트 커미션 원장. 인보이스 하나당 1건(멱등), 1단계 직접 추천에만 생성된다.
+CREATE TABLE IF NOT EXISTS commissions (
+  id           TEXT PRIMARY KEY,
+  referrer_id  TEXT NOT NULL,
+  referee_id   TEXT NOT NULL,
+  invoice_id   TEXT NOT NULL UNIQUE,
+  base_cents   INTEGER NOT NULL,
+  rate         INTEGER NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  created_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_commissions_referrer ON commissions (referrer_id, created_at DESC);
+
+-- 정산 요청. 사용자당 대기(pending) 1건까지만 허용한다(부분 유니크 인덱스는 init_db에서 만든다).
+CREATE TABLE IF NOT EXISTS payout_requests (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  amount_cents   INTEGER NOT NULL,
+  bank           TEXT NOT NULL,
+  account_number TEXT NOT NULL,
+  holder         TEXT NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'pending',
+  reason         TEXT,
+  created_at     INTEGER NOT NULL,
+  reviewed_at    INTEGER,
+  reviewed_by    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_payouts_user ON payout_requests (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payouts_status ON payout_requests (status, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id          TEXT PRIMARY KEY,
   actor_id    TEXT,
@@ -232,6 +278,41 @@ def init_db() -> None:
         ucols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "plan_renews_at" not in ucols:
             conn.execute("ALTER TABLE users ADD COLUMN plan_renews_at INTEGER")
+        for name, ddl in (("referral_code", "TEXT"), ("referred_by", "TEXT"),
+                          ("partner_rate", "INTEGER NOT NULL DEFAULT 25")):
+            if name not in ucols:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
+        # 참조 무결성·중복 방지 인덱스는 컬럼 추가 뒤에 만든다(구버전 DB 대응).
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code "
+                     "ON users (referral_code) WHERE referral_code IS NOT NULL")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_payouts_one_pending "
+                     "ON payout_requests (user_id) WHERE status = 'pending'")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_ledger_ref ON credit_ledger (user_id, kind, ref_type, ref_id)")
+        backfill_referral_codes(conn)
+
+
+REFERRAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # 0/O/1/I 제외
+
+
+def new_referral_code(conn: sqlite3.Connection | None = None) -> str:
+    """겹치지 않는 8자 추천 코드. 호출자의 쓰기 트랜잭션 안에서 쓴다."""
+    conn = conn or connect()
+    for _ in range(40):
+        code = "".join(secrets.choice(REFERRAL_ALPHABET) for _ in range(8))
+        if not conn.execute("SELECT 1 FROM users WHERE referral_code = ?", (code,)).fetchone():
+            return code
+    raise RuntimeError("추천 코드를 발급할 수 없습니다.")
+
+
+def backfill_referral_codes(conn: sqlite3.Connection) -> None:
+    """기존 회원에게도 추추천 코드를 발급한다(기동 시 1회, 멱등)."""
+    rows = conn.execute("SELECT id FROM users WHERE referral_code IS NULL OR referral_code = ''").fetchall()
+    for row in rows:
+        try:
+            conn.execute("UPDATE users SET referral_code = ? WHERE id = ? AND referral_code IS NULL",
+                         (new_referral_code(conn), row["id"]))
+        except sqlite3.IntegrityError:
+            continue
 
 
 def close_db() -> None:

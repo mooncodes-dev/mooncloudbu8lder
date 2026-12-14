@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import VERSION as PKG_VERSION
-from . import admin, appdb, auth, billing, db, deps, generation, http, mcp, projects, seed, site
+from . import admin, appdb, auth, billing, db, deps, generation, http, mcp, projects, referrals, seed, site
 from .config import settings
 
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -148,6 +148,9 @@ def create_app() -> FastAPI:
     app.include_router(appdb.public_router)
     app.include_router(generation.jobs_router)
     app.include_router(admin.router)
+    app.include_router(referrals.router)
+    app.include_router(referrals.admin_router)
+    app.include_router(referrals.public_router)
     app.include_router(mcp.router)
     app.include_router(site.router)
     return app

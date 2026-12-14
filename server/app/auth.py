@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from . import db, deps, http, security
-from .config import settings
+from .config import clamp_rate, settings
 
 router = APIRouter(prefix="/api/auth")
 
@@ -43,7 +43,7 @@ def _cookie(response, name, value):
                         secure=settings.cookie_secure, httponly=name == deps.SESSION_COOKIE, samesite="lax")
 
 
-def _sign_in(request, user, *, signup=False):
+def _sign_in(request, user, *, signup=False, extra=None):
     """호출자의 트랜잭션 안에서 세션과 감사 기록을 함께 만든다."""
     now, ip = db.now_ms(), http.client_ip(request)
     token, digest = security.new_token()
@@ -54,7 +54,8 @@ def _sign_in(request, user, *, signup=False):
         "ip": ip, "user_agent": http.user_agent(request),
     })
     db.audit(user["id"], "auth.signup" if signup else "auth.login", "user", user["id"], ip)
-    response = JSONResponse({"user": deps.user_public(user), "token": token, "csrf": csrf},
+    response = JSONResponse({"user": deps.user_public(user), "token": token, "csrf": csrf,
+                             **(extra or {})},
                             status_code=201 if signup else 200, headers={"Cache-Control": "no-store"})
     _cookie(response, deps.SESSION_COOKIE, token)
     _cookie(response, deps.CSRF_COOKIE, csrf)
@@ -79,20 +80,36 @@ async def signup(request: Request):
         return http.error(422, "invalid_name", "이름은 1자 이상 40자 이하로 입력해 주세요.")
     digest = await asyncio.to_thread(security.hash_password, password)
     now, uid = db.now_ms(), db.new_id("usr")
+    ref_code = _text(data, "ref") or _text(data, "referralCode")
     user = {"id": uid, "email": email, "name": name, "password_hash": digest,
-            "role": "user", "status": "active",
+            "role": "user", "status": "active", "referral_code": "", "referred_by": None,
+            "partner_rate": clamp_rate(settings.partner_rate),
             "plan": "free", "credits": settings.signup_credits, "created_at": now,
             "updated_at": now, "last_login_at": now}
+    applied = None
     with db.tx():
         if db.q1("SELECT 1 FROM users WHERE email = ?", (email,)):
             return http.error(409, "email_taken", "이미 가입한 이메일입니다.")
+        # 추천 코드는 가입 시점에 한 번만 확정된다(자기 추천·재사용·중복 적립 차단).
+        from . import referrals  # 순환 import 방지
+
+        inviter = referrals.resolve_code(ref_code, exclude_user_id=uid)
+        user["referral_code"] = db.new_referral_code()
+        if inviter:
+            user["referred_by"] = inviter["id"]
         db.insert("users", user)
         db.insert("credit_ledger", {
             "id": db.new_id("led"), "user_id": uid, "kind": "signup", "delta": user["credits"],
             "balance_after": user["credits"], "ref_type": "user", "ref_id": uid,
             "note": "가입 기념 크레딧", "created_at": now,
         })
-        return _sign_in(request, user, signup=True)
+        if inviter:
+            applied = referrals.register_referral(inviter, user, ref_code)
+            if applied:
+                fresh = db.q1("SELECT credits FROM users WHERE id = ?", (uid,)) or user
+                user["credits"] = int(fresh["credits"])
+        return _sign_in(request, user, signup=True,
+                        extra={"referral": applied} if applied else None)
 
 
 @router.post("/login")

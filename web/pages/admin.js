@@ -1,8 +1,11 @@
 export default async function render(root, ctx) {
   const { api, fmt, esc, shell, bindShell, toast, confirmDialog } = ctx
-  const tabs = { users: '사용자', projects: '프로젝트', jobs: '생성 작업', ledger: '크레딧 원장', health: '시스템' }
+  const tabs = { users: '사용자', projects: '프로젝트', jobs: '생성 작업', ledger: '크레딧 원장',
+    partners: '파트너', payouts: '정산', health: '시스템' }
   const plans = { free: '무료', pro: 'Pro', studio: 'Studio' }
-  const filters = { users: '', projects: '', plan: '', status: '' }
+  const filters = { users: '', projects: '', plan: '', status: '', partners: '', payoutStatus: '' }
+  const rateSteps = [20, 25, 30, 35]
+  const payoutLabels = { pending: '대기', paid: '지급 완료', rejected: '반려' }
   const busy = new Set()
   let tab = 'users', items = [], timer, disposed = false, listVersion = 0, summaryVersion = 0
   const text = v => esc(String(v ?? '—'))
@@ -20,7 +23,7 @@ export default async function render(root, ctx) {
   const options = value => Object.entries(plans).map(([key, label]) =>
     `<option value="${key}" ${value === key ? 'selected' : ''}>${label}</option>`).join('')
   const labels = { active: '활성', suspended: '정지', done: '완료', error: '오류', failed: '실패', running: '실행 중',
-    queued: '대기 중', pending: '대기 중', canceled: '취소', cancelled: '취소', published: '공개', draft: '초안',
+    queued: '대기 중', pending: '대기 중', paid: '지급 완료', rejected: '반려', canceled: '취소', cancelled: '취소', published: '공개', draft: '초안',
     building: '빌드 중', ready: '준비 완료', unpublished: '비공개', archived: '보관', disabled: '비활성' }
   function badge(status) {
     const cls = ['active', 'done', 'published', 'ready'].includes(status) ? 'ok'
@@ -109,6 +112,32 @@ export default async function render(root, ctx) {
     return tr([date(l.createdAt), text(l.email), text(l.kind), numeric(`${l.delta > 0 ? '+' : ''}${num(l.delta)}`),
       numeric(num(l.balanceAfter)), text(l.note || '—')])
   }
+  function partnerRow(p) {
+    const u = p.user || {}
+    const rateControl = `<select class="select" aria-label="${text(u.email)} 파트너 요율" data-action="rate"
+      ${busy.has(`partners/${u.id}`) ? 'disabled' : ''}>${rateSteps.map(step =>
+        `<option value="${step}" ${p.rate === step ? 'selected' : ''}>${step}%</option>`).join('')}</select>`
+    return tr([
+      `${text(u.name || u.email)}${small(text(u.email))}`,
+      `<span class="mono">${text(p.code || '—')}</span>`,
+      rateControl,
+      numeric(num(p.joined)), numeric(num(p.converted)),
+      numeric(money(p.earnedCents)), numeric(money(p.availableCents))
+    ], u.id)
+  }
+  function payoutRow(p) {
+    const status = p.status
+    const controls = status === 'pending'
+      ? `<div class="row">${button('payout-paid', '지급 완료', 'btn-primary')}${button('payout-reject', '반려', 'btn-danger')}</div>`
+      : `<span class="small muted">${p.reason ? text(p.reason) : '—'}</span>`
+    return tr([
+      `${date(p.createdAt)}${small(p.reviewedAt ? `처리 ${date(p.reviewedAt)}` : '')}`,
+      `${text(p.user?.name || p.user?.email)}${small(text(p.user?.email))}`,
+      numeric(money(p.amountCents)),
+      `${text(p.bank)} ${text(p.accountNumber)}${small(`예금주 ${text(p.holder)}`)}`,
+      badge(status), controls
+    ], p.id)
+  }
   function healthTable(h) {
     const warnings = [
       !h.providerConfigured && '생성 서비스 연결이 설정되지 않았습니다. 제공업체 설정과 API 키를 확인하세요.',
@@ -127,7 +156,9 @@ export default async function render(root, ctx) {
     users: [['사용자', '요금제', '크레딧', '프로젝트', '생성', '상태', '가입일', '관리'], usersRow],
     projects: [['프로젝트', '소유자', '상태', '빌드', '공개 여부', '조회수', '수정일', '관리'], projectRow],
     jobs: [['작업', '소유자', '프로젝트', '상태', '단계', '제공업체', '시작일', '소요 시간', '오류'], jobRow],
-    ledger: [['일시', '사용자', '유형', '변동', '잔액', '메모'], ledgerRow]
+    ledger: [['일시', '사용자', '유형', '변동', '잔액', '메모'], ledgerRow],
+    partners: [['파트너', '추천 코드', '요율', '초대', '유료 전환', '누적 커미션', '정산 가능'], partnerRow],
+    payouts: [['요청일', '파트너', '금액', '계좌', '상태', '관리'], payoutRow]
   }
   root.innerHTML = shell('/admin', `<div class="page stack" data-admin>
     <header class="page-head"><div><div class="small muted mono">OPERATIONS</div><h1>관리자 콘솔</h1>
@@ -154,6 +185,13 @@ export default async function render(root, ctx) {
       html = `<div class="chips">${['', 'done', 'error', 'running'].map(s =>
         `<button type="button" class="chip${filters.status === s ? ' is-active' : ''}" data-action="job-filter" data-status="${s}"
         aria-pressed="${filters.status === s}">${labels[s] || '전체'}</button>`).join('')}</div>`
+    } else if (tab === 'partners') {
+      html = `<div class="row"><label class="searchbox grow"><input type="search" data-action="search"
+        aria-label="파트너 이메일·이름·추천 코드 검색" placeholder="이메일·이름·추천 코드 검색" value="${text(filters.partners)}"></label></div>`
+    } else if (tab === 'payouts') {
+      html = `<div class="chips">${['pending', 'paid', 'rejected', ''].map(s =>
+        `<button type="button" class="chip${filters.payoutStatus === s ? ' is-active' : ''}" data-action="payout-filter" data-status="${s}"
+        aria-pressed="${filters.payoutStatus === s}">${s ? payoutLabels[s] : '전체'}</button>`).join('')}</div>`
     }
     find('tools').hidden = !html
     find('tools').innerHTML = html
@@ -166,7 +204,8 @@ export default async function render(root, ctx) {
     clearTimeout(timer)
     const version = ++listVersion
     const query = { users: { q: filters.users.trim(), plan: filters.plan }, projects: { q: filters.projects.trim() },
-      jobs: { status: filters.status }, ledger: { limit: 60 } }[tab]
+      jobs: { status: filters.status }, ledger: { limit: 60 }, partners: { q: filters.partners.trim() },
+      payouts: { status: filters.payoutStatus } }[tab]
     items = []
     results.innerHTML = skeleton
     try {
@@ -231,19 +270,50 @@ export default async function render(root, ctx) {
       else if (!disposed && tab === section && items.length) drawRows()
     }
   }
+  async function savePartnerRate(partner, rate) {
+    const key = `partners/${partner.user.id}`
+    if (disposed || busy.has(key) || rate === partner.rate) return
+    busy.add(key)
+    try {
+      await api(`/api/admin/partners/${encodeURIComponent(partner.user.id)}`, { method: 'PATCH', body: { rate } })
+      if (disposed) return
+      partner.rate = rate
+      toast(`${partner.user.email} 요율을 ${rate}%로 바꿨습니다.`)
+    } catch (err) {
+      if (!disposed) toast(err?.message || '요율을 바꾸지 못했습니다.', 'error')
+    } finally {
+      busy.delete(key)
+      if (!disposed && tab === 'partners' && items.length) drawRows()
+    }
+  }
+  async function reviewPayout(payout, status) {
+    const key = `payouts/${payout.id}`
+    if (disposed || busy.has(key)) return
+    busy.add(key)
+    try {
+      await api(`/api/admin/payouts/${encodeURIComponent(payout.id)}`, { method: 'PATCH', body: { status } })
+      if (disposed) return
+      toast(status === 'paid' ? '지급 완료로 표시했습니다.' : '정산 요청을 반려했습니다.')
+      if (tab === 'payouts') loadList()
+    } catch (err) {
+      if (!disposed) toast(err?.message || '정산 요청을 처리하지 못했습니다.', 'error')
+    } finally {
+      busy.delete(key)
+    }
+  }
   function handle(event) {
     const el = event.target.closest('[data-action]')
     if (!el || el.disabled) return
     const { action, delta, status } = el.dataset
     if (action === 'search') {
       if (event.type === 'input') {
-        filters[tab] = el.value
+        filters[tab === 'partners' ? 'partners' : tab] = el.value
         clearTimeout(timer)
         ++listVersion
         timer = setTimeout(loadList, 300)
       } else if (event.type === 'keydown' && event.key === 'Enter' && !event.isComposing) {
         event.preventDefault()
-        filters[tab] = el.value
+        filters[tab === 'partners' ? 'partners' : tab] = el.value
         loadList()
       }
       return
@@ -252,8 +322,22 @@ export default async function render(root, ctx) {
     if (action === 'refresh') return refresh()
     if (action === 'tab') { tab = el.dataset.tab; controls(); return loadList() }
     if (action === 'job-filter') { filters.status = status; controls(); return loadList() }
+    if (action === 'payout-filter') { filters.payoutStatus = status; controls(); return loadList() }
     if (action === 'plan-filter') { filters.plan = el.value; return loadList() }
     const id = el.closest('[data-id]')?.dataset.id
+    if (action === 'rate') {
+      const partner = items.find(item => String(item.user?.id) === id)
+      return partner ? savePartnerRate(partner, Number(el.value)) : undefined
+    }
+    if (action === 'payout-paid' || action === 'payout-reject') {
+      const payout = items.find(item => String(item.id) === id)
+      if (!payout) return
+      const paid = action === 'payout-paid'
+      const who = payout.user?.email || payout.user?.name || ''
+      return confirm(paid ? '정산 지급 완료' : '정산 요청 반려',
+        `${who} · ${fmt.money(payout.amountCents)} 요청을 ${paid ? '지급 완료로 표시' : '반려'}할까요?`,
+        () => reviewPayout(payout, paid ? 'paid' : 'rejected'), !paid)
+    }
     if (action === 'unpublish') {
       const project = items.find(p => String(p.id) === id)
       return confirm('프로젝트 공개 중지', `${project.title || project.name}의 공개를 중지할까요?`, () => save('projects', id), true)

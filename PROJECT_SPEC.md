@@ -47,6 +47,7 @@ projects/moon-builder-cloud/
 │  │  ├─ deps.py              인증 의존성(get_current_user, require_admin, csrf)
 │  │  ├─ auth.py              /api/auth/*
 │  │  ├─ billing.py           /api/billing/* + 크레딧 원장 + Stripe/Toss 어댑터
+│  │  ├─ referrals.py         /api/partner/* + 추천 보너스·결제 커미션·정산(1단계)
 │  │  ├─ projects.py          /api/projects/* + 버전 + 퍼블리시 + DB 뷰어
 │  │  ├─ appdb.py             앱 데이터 저장소 (소유자 API + 공개 앱 API)
 │  │  ├─ generation.py        생성 job·SSE·provider(mock/gateway)·self-heal
@@ -130,7 +131,9 @@ projects/moon-builder-cloud/
 ```sql
 users(id TEXT PK, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'user', plan TEXT NOT NULL DEFAULT 'free', credits INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'active', created_at INTEGER, updated_at INTEGER, last_login_at INTEGER)
+      status TEXT NOT NULL DEFAULT 'active', referral_code TEXT, referred_by TEXT,
+      partner_rate INTEGER NOT NULL DEFAULT 25,
+      created_at INTEGER, updated_at INTEGER, last_login_at INTEGER)
 sessions(id TEXT PK, user_id TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, created_at INTEGER,
          expires_at INTEGER, last_seen_at INTEGER, ip TEXT, user_agent TEXT, revoked_at INTEGER)
 projects(id TEXT PK, user_id TEXT NOT NULL, name TEXT NOT NULL, title TEXT, description TEXT, template_id TEXT,
@@ -159,11 +162,20 @@ app_records(seq INTEGER PK AUTOINCREMENT, project_id TEXT NOT NULL, collection T
 app_meta(project_id TEXT, key TEXT, value TEXT, PRIMARY KEY(project_id, key))
 audit_log(id TEXT PK, actor_id TEXT, action TEXT NOT NULL, target_type TEXT, target_id TEXT,
           ip TEXT, meta_json TEXT, created_at INTEGER)
+referrals(id TEXT PK, referrer_id TEXT NOT NULL, referee_id TEXT NOT NULL UNIQUE, code TEXT NOT NULL,
+          bonus_credits INTEGER NOT NULL DEFAULT 0, created_at INTEGER, converted_at INTEGER, first_invoice TEXT)
+commissions(id TEXT PK, referrer_id TEXT NOT NULL, referee_id TEXT NOT NULL, invoice_id TEXT NOT NULL UNIQUE,
+            base_cents INTEGER NOT NULL, rate INTEGER NOT NULL, amount_cents INTEGER NOT NULL, created_at INTEGER)
+payout_requests(id TEXT PK, user_id TEXT NOT NULL, amount_cents INTEGER NOT NULL, bank TEXT NOT NULL,
+                account_number TEXT NOT NULL, holder TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                reason TEXT, created_at INTEGER, reviewed_at INTEGER, reviewed_by TEXT)
 ```
 
 인덱스: `projects(user_id, updated_at DESC)`, `projects(slug)`, `jobs(user_id, created_at DESC)`,
 `jobs(project_id, created_at DESC)`, `credit_ledger(user_id, created_at DESC)`,
-`app_records(project_id, collection, updated_at DESC)`, `invoices(user_id, created_at DESC)`.
+`app_records(project_id, collection, updated_at DESC)`, `invoices(user_id, created_at DESC)`,
+`users(referral_code) UNIQUE WHERE NOT NULL`, `referrals(referrer_id, created_at DESC)`,
+`commissions(referrer_id, created_at DESC)`, `payout_requests(user_id) UNIQUE WHERE status='pending'`.
 
 ## 5. API 계약 (모두 `/api`)
 
@@ -216,6 +228,18 @@ audit_log(id TEXT PK, actor_id TEXT, action TEXT NOT NULL, target_type TEXT, tar
 - `GET /api/admin/jobs?status` / `GET /api/admin/ledger?limit`
 - `GET /api/admin/health` → `{db:{path,sizeBytes}, jobs:{queued,running}, build:{node,runtimeOk}, provider:{name,configured}, version, uptimeSec}`
 
+### partner / referral (1단계 직접 추천)
+- `GET /api/partner/summary` → `{partner:{code,link,rate,joined,converted,currency,minPayoutCents,
+  earnedCents,pendingRequestCents,paidOutCents,availableCents,bonusCredits}, referrals:[{id,name,email(mask),
+  joinedAt,convertedAt,paidCents}], commissions:[{id,referee(mask),invoice,baseCents,rate,amountCents,createdAt}],
+  payouts:[{id,amountCents,bank,accountMasked,holder,status,reason,createdAt,reviewedAt}]}`
+- `POST /api/partner/payout {amountCents,bank,holder,accountNumber}` — 최소 `MB_PAYOUT_MIN_CENTS`, 대기 1건까지
+- `GET /api/public/referral?code=` → `{valid,name(마스킹),bonusCredits,rate}` (IP 10분 60회)
+- `GET /api/admin/partners?q` → 파트너별 유입·전환·커미션·정산 가능 / `PATCH /api/admin/partners/{id} {rate}` (20~35)
+- `GET /api/admin/payouts?status` / `PATCH /api/admin/payouts/{id} {status:'paid'|'rejected',reason?}`
+- 가입 시 `ref`(또는 `referralCode`)를 받으면 추천 관계를 만들고 양쪽에 보너스 크레딧을 멱등 지급한다.
+  결제 확정(`apply_paid_checkout`) 뒤 직접 추천인에게 인보이스당 1건 커미션을 적립한다.
+
 ## 6. 생성 파이프라인
 
 - `POST /api/projects` 또는 `/generate` → 크레딧 차감 → `jobs` 행(queued) → asyncio 백그라운드 task.
@@ -259,7 +283,7 @@ audit_log(id TEXT PK, actor_id TEXT, action TEXT NOT NULL, target_type TEXT, tar
 
 - `web/index.html`이 `app.css`+`app.js`(type=module) 로드. `app.js`가 history 라우터로 `pages/*.js` 렌더.
 - 라우트: `/`, `/login`, `/signup`, `/pricing`, `/terms`, `/privacy`, `/explore`,
-  `/app`(대시보드), `/app/templates`, `/app/billing`, `/app/projects/{id}`(에디터), `/admin`, `/checkout/{id}`.
+  `/app`(대시보드), `/app/templates`, `/app/partner`, `/app/billing`, `/app/projects/{id}`(에디터), `/admin`, `/checkout/{id}`.
 - API 클라이언트: `api(path, {method, body})` — CSRF 쿠키 헤더 자동, 401이면 `/login?next=...`,
   402면 크레딧 모달, 429면 토스트.
 - 공용: 토스트, 모달, 스켈레톤, 확인 다이얼로그, 아이콘(SVG sprite), 포맷터(₩/$, 날짜, 상대시간).
@@ -271,9 +295,12 @@ audit_log(id TEXT PK, actor_id TEXT, action TEXT NOT NULL, target_type TEXT, tar
 - 에디터: 좌측 채팅(히스토리, 입력, 예시 프롬프트), 우측 탭(미리보기/코드/DB/버전/설정),
   생성 진행 오버레이(단계·%·경과), 퍼블리시 모달, 코드 트리+뷰어, DB 테이블 뷰어+초기화,
   버전 타임라인+복원, 모바일 1열 전환.
+- 파트너: 추천 링크·코드 복사, 초대/전환/정산 가능/누적 커미션 KPI, 초대 목록, 커미션 내역,
+  정산 요청 폼(은행·계좌·예금주·금액)과 정산 내역(대기/지급/반려).
 - 요금/결제: 현재 플랜·크레딧·원장·인보이스, 플랜 변경 → 체크아웃.
 - 체크아웃: 주문 요약 + 카드 폼(테스트 카드 안내), 성공/실패 상태.
-- 어드민: KPI 6개, 14일 추이 SVG 차트, 유저 테이블(플랜/크레딧/상태 변경), 잡·퍼블리시 목록, 헬스.
+- 어드민: KPI 6개, 14일 추이 SVG 차트, 유저 테이블(플랜/크레딧/상태 변경), 잡·퍼블리시 목록,
+  파트너 테이블(요율 20~35% 선택), 정산 테이블(지급 완료/반려), 헬스.
 - 반응형: 1440 데스크톱, 390 모바일. 가로 오버플로 0, 터치 44px, 키보드 포커스 링.
 - 접근성: `aria-label`, 모달 포커스 트랩, `role=dialog`, 색 대비 4.5:1.
 - AI 슬롭 자동 검사: `tools.validate_files`가 금지 패턴(`bg-gradient-to-`, `from-purple-`, `from-indigo-`,
@@ -286,7 +313,10 @@ audit_log(id TEXT PK, actor_id TEXT, action TEXT NOT NULL, target_type TEXT, tar
   크레딧 원자 차감·환불·402, 플랜 앱 수 제한, 커스텀 슬러그 권한, 결제 샌드박스 성공/실패/멱등,
   빌드·퍼블리시·OG, 공개 app-db 격리·쿼터, 어드민 권한, SSRF 차단, 보안 헤더, CSRF, 레이트리밋.
 - `server/tools/e2e.py`: 실서버(uvicorn) 대상 가입→생성→빌드→퍼블리시→DB CRUD→402→결제→재생성.
+- 리퍼럴: 코드 발급·`?ref=` 가입 보너스 멱등·자기/정지 추천 차단·결제 커미션(1단계·인보이스당 1건)·
+  요율 조정 경계·정산 요청/지급/반려·권한·배지 `?ref=` 링크.
 - Playwright: 데스크톱 1440×900 + 모바일 390×844, 콘솔 에러 0, 5xx 0, `scrollWidth<=innerWidth+1`.
+  파트너 탭·어드민 파트너/정산 탭·`?ref=` 가입 흐름은 `scripts/verify_partner_ui.py`.
 - 스크린샷 4장: `downloads/moon_builder_cloud_landing.png`, `_dashboard.png`, `_editor.png`, `_admin.png`.
 - zip: `downloads/moon-builder-cloud-v1.0.zip` (node_modules·data·.venv 제외).
 
@@ -295,4 +325,5 @@ audit_log(id TEXT PK, actor_id TEXT, action TEXT NOT NULL, target_type TEXT, tar
 `.env.example` 참고. 핵심: `MB_SECRET_KEY`(필수, 32자+), `MB_BASE_URL`, `MB_DATA_DIR`,
 `MB_PROVIDER=mock|gateway`, `MB_GATEWAY_URL`, `MB_GATEWAY_KEY`, `MB_MODEL=gpt-6.3-astra`,
 `MB_REASONING_EFFORT=max`, `MB_NODE_BIN`, `MB_RUNTIME_DIR`, `MB_SEED_DEMO=1`,
-`MB_ADMIN_EMAILS`, `MB_STRIPE_SECRET_KEY`, `MB_STRIPE_WEBHOOK_SECRET`, `MB_TOSS_SECRET_KEY`.
+`MB_ADMIN_EMAILS`, `MB_STRIPE_SECRET_KEY`, `MB_STRIPE_WEBHOOK_SECRET`, `MB_TOSS_SECRET_KEY`,
+`MB_REFERRAL_ENABLED`, `MB_REFERRAL_BONUS_CREDITS=10`, `MB_PARTNER_RATE=25`, `MB_PAYOUT_MIN_CENTS=1000`.

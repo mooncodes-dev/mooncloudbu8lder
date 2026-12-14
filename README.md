@@ -16,6 +16,7 @@ FastAPI(단일 프로세스) · SQLite(WAL) · esbuild · 바닐라 JS SPA로 �
 | 멀티테넌시 | 프로젝트·버전·퍼블리시·앱 DB 전부 소유자 격리(IDOR 404), 플랜별 앱 수·동시 생성 제한 |
 | 크레딧 | `credit_ledger` 원장, `BEGIN IMMEDIATE` 원자 차감, 실패/취소 자동 환불(멱등), 402 응답 |
 | 결제 | Free/Pro($19)/Studio($49), 샌드박스 체크아웃(테스트 카드), Stripe Checkout·웹훅 서명 검증, Toss 결제확인 어댑터, 영수증 |
+| 파트너·추천 | 사용자별 추천 코드(`?ref=CODE`), 가입 보너스 크레딧(양쪽 +10, 멱등), 유료 결제 커미션(직접 추천 1단계·기본 25%), 파트너 대시보드(링크 복사·유입/전환·정산 요청), 어드민 요율(20~35%)·정산 승인, 퍼블리시 앱 배지 추천 링크 |
 | 생성 | 33(프리미엄 파일 있으면 83) 템플릿, in-process MCP 도구 7종, `<file>` 블록 파서, 정적 검사, esbuild 컴파일, Self-Heal 1회, SSE 진행률 |
 | 에디터 | 채팅 수정, 실시간 미리보기(데스크톱/모바일), 코드 트리, 앱 DB 뷰어/초기화, 버전 히스토리·복원, 퍼블리시 |
 | 어드민 | 가입·MRR·생성 성공률·크레딧 흐름, 14일/6개월 차트, 사용자 플랜·크레딧·정지 조정, 퍼블리시 관리, 헬스 |
@@ -51,9 +52,11 @@ export MB_REASONING_EFFORT=max
 ## 검증
 
 ```bash
-python3 -m pytest                       # 61 tests: 인증·IDOR·크레딧·결제·퍼블리시·앱DB·어드민·보안·빌드
+python3 -m pytest                       # 82 tests: 인증·IDOR·크레딧·결제·퍼블리시·앱DB·어드민·보안·빌드·리퍼럴
 python3 server/tools/e2e.py http://127.0.0.1:8090   # 실서버 20단계 E2E
 python3 scripts/verify_ui.py http://127.0.0.1:8090 /workspace/tmp/shots  # Playwright 1440/390
+python3 scripts/seed_partner_demo.py http://127.0.0.1:8090             # 파트너 화면용 개발 데이터(선택)
+python3 scripts/verify_partner_ui.py http://127.0.0.1:8090 /workspace/tmp/partner  # 파트너·어드민·?ref= 가입
 ```
 
 Playwright는 시스템 라이브러리가 필요하다. 이 환경에서는:
@@ -123,6 +126,27 @@ docker run -p 8080:8080 -v mbc-data:/app/data \
 
 `docs/review-security.md`(max 추론 최종 검토)와 `docs/SECURITY-FIXES.md`(조치 내역)를 함께 본다.
 치명 5건(생성 앱 동일 출처, 관리자 자동 승격, 운영 데모 시드, 공개 앱 데이터 파괴, 운영 sandbox 결제)은 모두 차단했다.
+
+## 파트너·추천 프로그램 (1단계)
+
+합법적인 **1단계 직접 추천** 구조만 쓴다. 가입비를 받지 않고, 하위 추천의 추천(2단계 이상)에는
+어떤 수당도 지급하지 않는다.
+
+| 구분 | 동작 |
+|---|---|
+| 추천 코드 | 가입 시 사용자마다 8자 코드 자동 발급(`users.referral_code`). 기존 회원은 기동 시 백필 |
+| 추천 유입 | `/?ref=CODE`(배지·파트너 링크) → SPA가 코드 저장 → 가입 화면 자동 채움. `/signup?ref=CODE` 도 동일 |
+| 가입 보너스 | 추천인·피추천인 각 +10크레딧(`credit_ledger.kind='referral_bonus'`, 추천 건당 1회) |
+| 커미션 | 피추천인이 유료 결제하면 **직접 추천인**에게 결제액 × 요율(기본 25%, 20~35% 조정). 인보이스당 1건 |
+| 정산 | 파트너가 은행·계좌·예금주·금액 요청(최소 $10, 대기 1건) → 어드민 `지급 완료`/`반려` |
+| 배지 | 퍼블리시 앱 하단 'Moon Builder Cloud로 만듦' 링크에 제작자 `?ref=코드` (Free 플랜. Pro·Studio는 배지 제거) |
+
+부정 방지: 자기 추천 차단, 정지 계정 코드 무효, 추천 건당 1회 지급(원장 중복 확인),
+인보이스당 커미션 1건(UNIQUE), 사용자당 대기 정산 1건(부분 유니크 인덱스), 커미션 요율 범위 제한.
+
+API: `GET /api/partner/summary` · `POST /api/partner/payout` · `GET /api/public/referral?code=` ·
+어드민 `GET/PATCH /api/admin/partners[/{id}]` · `GET/PATCH /api/admin/payouts[/{id}]`.
+설정: `MB_REFERRAL_ENABLED` · `MB_REFERRAL_BONUS_CREDITS` · `MB_PARTNER_RATE` · `MB_PAYOUT_MIN_CENTS`.
 
 ## 구조
 
