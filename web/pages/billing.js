@@ -32,7 +32,7 @@ export default async function render(root, ctx) {
   }
   const receipt = url => /^(?:\/(?![\/\\])|https?:\/\/)/i.test(url || '')
     ? '<a class="link" href="' + e(url) + '" target="_blank" rel="noopener noreferrer">영수증 보기</a>' : '—'
-  const kinds = new Map(Object.entries({ signup: '가입', generation: '생성', refund: '환불', purchase: '결제', admin_adjust: '관리자' }))
+  const kinds = new Map(Object.entries({ signup: '가입', generation: '생성', refund: '환불', purchase: '결제', admin_adjust: '관리자', referral_bonus: '초대 보너스' }))
   const statuses = new Map(Object.entries({
     paid: ['ok', '결제 완료'], succeeded: ['ok', '결제 완료'], pending: ['warn', '결제 대기'],
     failed: ['bad', '결제 실패'], refunded: ['warn', '환불'], canceled: ['', '취소'], void: ['', '취소']
