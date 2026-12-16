@@ -181,6 +181,44 @@ def test_edit_agent_falls_back_to_jarvis_when_xingchi_fails(monkeypatch):
     assert "letter-spacing:-0.02em;" in css["content"]
 
 
+def test_edit_agent_stops_retrying_a_down_upstream(monkeypatch):
+    monkeypatch.setattr(settings, "agent_url", "https://api.xingchiapi.com/v1/responses")
+    monkeypatch.setattr(settings, "agent_key", "xc-key")
+    monkeypatch.setattr(settings, "agent_models", ("gpt-6.1-sol", "gpt-6.3-astra"))
+    monkeypatch.setattr(settings, "agent_timeout", 30)
+    monkeypatch.setattr(settings, "agent_max_turns", 6)
+    monkeypatch.setattr(settings, "agent_budget", 120)
+    monkeypatch.setattr(settings, "agent_fallback_models", ())
+    monkeypatch.setattr(settings, "upstream2_url", "https://jarvisai.to/v1")
+    monkeypatch.setattr(settings, "upstream2_key", "jarvis-key")
+    monkeypatch.setattr(settings, "upstream2_models", ("gpt-6.1-sol",))
+    monkeypatch.setattr(settings, "upstream2_mode", "responses")
+
+    tried: list[str] = []
+
+    async def fake_post(upstream, model, prompt_text, tool_defs, items, timeout=None, instructions=None):
+        tried.append(upstream.url)
+        if upstream.url.startswith("https://api.xingchiapi"):
+            raise generation.GenerationError("upstream", "503")
+        if len(tried) <= 2:
+            return {"output": _calls(("read_file", {"path": "src/App.tsx"})), "usage": {"total_tokens": 10}}
+        return {"output": _calls(("edit_file", {"path": "src/index.css", "old_string": ".small{font-size:13px}",
+                                                "new_string": ".small{font-size:13px;color:#6B6A64}"})),
+                "usage": {"total_tokens": 10}}
+
+    monkeypatch.setattr(generation, "_post_responses", fake_post)
+    monkeypatch.setattr(generation, "job_prompt", lambda job_id: "보조 문구 색을 바꿔줘")
+    _files, meta, _used, warnings = asyncio.run(agent_edit.run_edit_agent(
+        {"id": "job_t", "kind": "edit"}, {"id": "prj_t", "name": "앱"}, "p", BASE, lambda *_: None))
+
+    xc_calls = [u for u in tried if u.startswith("https://api.xingchiapi")]
+    jars = [u for u in tried if u.startswith("https://jarvisai")]
+    assert len(xc_calls) == 2          # 같은 호스트에서 2회 실패하면 그 뒤엔 건넌다(모델 2종 = 2회)
+    assert len(jars) >= 3
+    assert meta["agent"]["upstream"] == "https://jarvisai.to/v1"
+    assert any("연속 실패" in w for w in warnings)
+
+
 def test_edit_agent_without_changes_is_an_error(monkeypatch):
     monkeypatch.setattr(settings, "agent_url", "https://api.xingchiapi.com/v1/responses")
     monkeypatch.setattr(settings, "agent_key", "xc-key")

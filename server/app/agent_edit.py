@@ -258,11 +258,18 @@ class _Files:
         return result
 
 
+def _alive(attempts: list[tuple[Upstream, str]], strikes: dict[str, int]) -> list[tuple[Upstream, str]]:
+    """연속 2회 실패한 업스트림은 이번 작업에서 건넌다(장애 중 턴마다 재시도하지 않게)."""
+    live = [(up, model) for up, model in attempts if strikes.get(up.url, 0) < 2]
+    return live or attempts
+
+
 async def _call_once(attempts: list[tuple[Upstream, str]], prompt_text: str, items: list[dict],
-                     timeout: float) -> dict:
+                     timeout: float, strikes: dict[str, int] | None = None) -> dict:
     """성치 → jarvisai 순서로 한 턴을 호출한다."""
+    strikes = strikes if strikes is not None else {}
     last: GenerationError | None = None
-    for upstream, model in attempts:
+    for upstream, model in _alive(attempts, strikes):
         try:
             if upstream.mode == "chat":
                 out = await generation._post_chat(upstream, model, prompt_text, TOOL_DEFS, items, timeout,
@@ -272,11 +279,14 @@ async def _call_once(attempts: list[tuple[Upstream, str]], prompt_text: str, ite
                                                        instructions=AGENT_INSTRUCTIONS)
         except GenerationError as exc:
             last = exc
+            strikes[upstream.url] = strikes.get(upstream.url, 0) + 1
             print(f"[agent] {upstream.url} {model} 실패({exc.code}): {exc.message[:140]}", flush=True)
             continue
         if text_of(out).strip() or function_calls(out):
+            strikes[upstream.url] = 0
             out["_model"], out["_upstream"] = model, upstream.url
             return out
+        strikes[upstream.url] = strikes.get(upstream.url, 0) + 1
         last = GenerationError("upstream", "모델이 빈 응답을 보냈습니다.")
     raise last or GenerationError("upstream", "부분수정 에이전트가 응답하지 않았습니다.")
 
@@ -300,14 +310,16 @@ async def run_edit_agent(job: dict, project: dict, prompt_text: str, base_files:
     summary = ""
     deadline = time.time() + float(settings.agent_budget or 900)
     timed_out = False
+    strikes: dict[str, int] = {}
+    max_turns = max(1, int(settings.agent_max_turns or 10))
     set_stage("tools", "파일을 읽고 고치는 중")
-    for turn in range(1, max(1, int(settings.agent_max_turns or 10)) + 1):
+    for turn in range(1, max_turns + 1):
         remaining = deadline - time.time()
         if remaining <= 5:
             timed_out = True
             break
         payload = await _call_once(attempts, prompt, items,
-                                   min(float(settings.agent_timeout or 240), remaining))
+                                   min(float(settings.agent_timeout or 240), remaining), strikes)
         turns = turn
         _sum_usage(usage, payload.get("usage"))
         model_used = str(payload.get("_model") or model_used)
@@ -339,6 +351,11 @@ async def run_edit_agent(job: dict, project: dict, prompt_text: str, base_files:
     warnings: list[str] = []
     if timed_out:
         warnings.append("시간 예산을 넘겨 도구 루프를 마감했습니다(그때까지 고친 파일로 빌드).")
+    elif turns >= max_turns and turns:
+        warnings.append(f"도구 루프가 턴 상한({max_turns})에 닿았습니다 — 마지막 확인이 끝나지 않았을 수 있습니다.")
+    skipped = [up.url for up in agent_upstreams() if strikes.get(up.url, 0) >= 2]
+    if skipped:
+        warnings.append("성치 업스트림이 연속 실패해 이번 수정은 폴백(jarvisai)으로만 진행했습니다.")
     if workspace.builds == 0:
         warnings.append("에이전트가 check_build 를 돌리지 않아 서버 빌드 검수만 수행했습니다.")
     meta = {"title": "", "usage": usage,
