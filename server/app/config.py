@@ -71,6 +71,10 @@ PLANS: dict[str, dict] = {
 # ── 크레딧 차감 ────────────────────────────────────────────────────────────
 # 기본 요금은 모델 등급별, 초과분은 실제 토큰량으로 정산한다.
 MODEL_BASE_CREDITS = {
+    "nvidia/nemotron-3-ultra-550b-a55b": 3,   # 550B ultra — 대형 모델 등급
+    "moonshotai/kimi-k3.1-pro": 2,
+    "minimaxai/minimax-m3.1-flash": 1,
+    "qwen/qwen4-35b-a3b": 1,
     "gemini-3.5-flash": 1,
     "gemini-3.1-pro": 2,
     "gemini-3.1-pro-enhanced": 3,
@@ -128,6 +132,10 @@ PLAN_ORDER = ("free", "pro", "studio")
 PAID_PLANS = ("pro", "studio")
 # UI 모델 선택기에 보여 줄 이름 — 없는 모델은 id 그대로 노출한다.
 MODEL_LABELS = {
+    "nvidia/nemotron-3-ultra-550b-a55b": "Nemotron 3 Ultra 550B",
+    "moonshotai/kimi-k3.1-pro": "Kimi K3.1 Pro",
+    "minimaxai/minimax-m3.1-flash": "MiniMax M3.1 Flash",
+    "qwen/qwen4-35b-a3b": "Qwen4 35B A3B",
     "gemini-3.1-pro-enhanced": "Gemini 3.1 Pro Enhanced",
     "gemini-3.1-pro": "Gemini 3.1 Pro",
     "gemini-3.5-flash": "Gemini 3.5 Flash",
@@ -151,11 +159,12 @@ RESERVED_SLUGS = {
 
 @dataclass(frozen=True)
 class Upstream:
-    """LLM 업스트림 하나 — URL·키·모양(responses|chat)·시도할 모델 순서."""
+    """LLM 업스트림 하나 — URL·키·모양(responses|chat)·시도할 모델 순서·추론 강도."""
     url: str
     key: str
     mode: str
     models: tuple[str, ...]
+    reasoning: str = ""
 
 
 @dataclass
@@ -183,12 +192,19 @@ class Settings:
     model_fallbacks: tuple[str, ...] = ()
     primary_models: tuple[str, ...] = ()   # 1번 업스트림 모델 목록(비우면 model + fallbacks)
     default_model: str = ""                # UI 기본 선택(비우면 model)
+    fallback_order: tuple[str, ...] = ()   # 실패 시 시도할 모델 순서(업스트림 순서보다 우선)
     # 두 번째 업스트림(jarvisai.to 등, Responses API) — 비워 두면 쓰지 않는다.
     upstream2_url: str = ""
     upstream2_key: str = ""
     upstream2_models: tuple[str, ...] = ()
     upstream2_mode: str = ""
     upstream2_reasoning: str = "low"
+    # 세 번째 업스트림(NVIDIA NIM 등, Chat Completions)
+    upstream3_url: str = ""
+    upstream3_key: str = ""
+    upstream3_models: tuple[str, ...] = ()
+    upstream3_mode: str = ""
+    upstream3_reasoning: str = ""
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     max_concurrency: int = 2
@@ -240,12 +256,18 @@ class Settings:
             model_fallbacks=tuple(x.strip() for x in _env("MB_MODEL_FALLBACKS").split(",") if x.strip()),
             primary_models=tuple(x.strip() for x in _env("MB_PRIMARY_MODELS").split(",") if x.strip()),
             default_model=_env("MB_DEFAULT_MODEL"),
+            fallback_order=tuple(x.strip() for x in _env("MB_FALLBACK_ORDER").split(",") if x.strip()),
             upstream2_url=_env("MB_UPSTREAM2_URL") or _env("JARVIS_BASE_URL"),
             upstream2_key=_env("MB_UPSTREAM2_KEY") or _env("JARVIS_API_KEY"),
             upstream2_models=tuple(x.strip() for x in _env("MB_UPSTREAM2_MODELS").split(",") if x.strip())
             or (("gpt-6-astra", "gpt-6.1-sol") if (_env("MB_UPSTREAM2_URL") or _env("JARVIS_BASE_URL")) else ()),
             upstream2_mode=_env("MB_UPSTREAM2_MODE", "").lower(),
             upstream2_reasoning=_env("MB_UPSTREAM2_REASONING", "low"),
+            upstream3_url=_env("MB_UPSTREAM3_URL") or _env("NVIDIA_BASE_URL"),
+            upstream3_key=_env("MB_UPSTREAM3_KEY") or _env("NVIDIA_API_KEY"),
+            upstream3_models=tuple(x.strip() for x in _env("MB_UPSTREAM3_MODELS").split(",") if x.strip()),
+            upstream3_mode=_env("MB_UPSTREAM3_MODE", "chat").lower(),
+            upstream3_reasoning=_env("MB_UPSTREAM3_REASONING", ""),
             model=_env("MB_MODEL", "gpt-6.3-astra"),
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
@@ -289,6 +311,20 @@ class Settings:
                 out.append(name)
         return out
 
+    def ordered_models(self, preferred: str = "") -> list[tuple["Upstream", str]]:
+        """(업스트림, 모델) 시도 순서 — 고른 모델 → MB_FALLBACK_ORDER → 나머지."""
+        pairs = [(up, name) for up in self.upstreams() for name in up.models]
+        known = {name for _up, name in pairs}
+        out: list[tuple[Upstream, str]] = []
+        seen: set[str] = set()
+        for name in ((preferred or "").strip(), *self.fallback_order):
+            if not name or name in seen or name not in known:
+                continue
+            seen.add(name)
+            out.extend(pair for pair in pairs if pair[1] == name)
+        out.extend(pair for pair in pairs if pair[1] not in seen)
+        return out
+
     def upstreams(self) -> list["Upstream"]:
         """호출 순서대로 업스트림 목록 — 1번(xinjianya chat) → 2번(jarvis responses).
 
@@ -298,14 +334,20 @@ class Settings:
         if self.gateway_key and self.gateway_url:
             out.append(Upstream(url=self.gateway_url, key=self.gateway_key,
                                 mode=self.resolved_gateway_mode(),
-                                models=tuple(self.model_chain() or [self.model])))
+                                models=tuple(self.model_chain() or [self.model]),
+                                reasoning=""))
+        if self.upstream3_key and self.upstream3_url:
+            mode3 = self.upstream3_mode if self.upstream3_mode in ("chat", "responses") else "chat"
+            models3 = self.upstream3_models or ("nvidia/nemotron-3-ultra-550b-a55b",)
+            out.append(Upstream(url=self.upstream3_url, key=self.upstream3_key, mode=mode3,
+                                models=tuple(models3), reasoning=self.upstream3_reasoning))
         if self.upstream2_key and self.upstream2_url:
             # 두 번째 업스트림은 대개 /v1/responses 전용(jarvisai.to) — 베이스 URL이면 responses 로 본다.
             mode = self.upstream2_mode if self.upstream2_mode in ("chat", "responses") else (
                 mode_for(self.upstream2_url, "responses"))
             models = self.upstream2_models or (self.model,)
             out.append(Upstream(url=self.upstream2_url, key=self.upstream2_key, mode=mode,
-                                models=tuple(models)))
+                                models=tuple(models), reasoning=self.upstream2_reasoning))
         return out
 
     def resolved_gateway_mode(self) -> str:

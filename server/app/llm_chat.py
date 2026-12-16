@@ -119,7 +119,7 @@ def _chat_tools(tool_defs: list[dict] | None) -> list[dict]:
 
 def build_chat_body(*, model: str, instructions: str, input_value: Any,
                     tool_defs: list[dict] | None = None,
-                    max_tokens: int = 0) -> dict:
+                    max_tokens: int = 0, reasoning_effort: str = "") -> dict:
     """Responses 모양 입력을 chat/completions 요청 본문으로 바꾼다.
 
     `input_value` 는 문자열(첫 호출) 또는 Responses 아이템 목록(도구 결과 반영 재호출)이다.
@@ -175,6 +175,8 @@ def build_chat_body(*, model: str, instructions: str, input_value: Any,
         body["tool_choice"] = "auto"
     if max_tokens and max_tokens > 0:
         body["max_tokens"] = int(max_tokens)
+    if reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
     return body
 
 

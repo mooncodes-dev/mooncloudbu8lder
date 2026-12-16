@@ -598,11 +598,7 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
     `model` 을 지정하면 그 모델을 먼저 시도하고, 실패하면 기본 체인으로 넘어간다.
     성공한 응답은 언제나 Responses API 모양(output_text/output[])으로 돌려준다.
     """
-    chain = [(up, name) for up in settings.upstreams() for name in up.models]
-    preferred = (model or "").strip()
-    if preferred:
-        chain = [pair for pair in chain if pair[1] == preferred] + [pair for pair in chain if pair[1] != preferred]
-    attempts = chain
+    attempts = settings.ordered_models((model or "").strip() or settings.default())
     if not attempts:
         raise GenerationError("config", "생성 모델 키가 서버에 설정되지 않았습니다.", 500)
     last_error: GenerationError | None = None
@@ -737,10 +733,11 @@ async def _post_chat(upstream, model: str, prompt_text: str, tool_defs: list[dic
     경로는 항상 `/v1/chat/completions` 하나만 쓴다(업스트림 운영자 공지: 다른 경로 호출은 IP 차단).
     """
     url = llm_chat.chat_endpoint(upstream.url)
+    effort = upstream.reasoning or ("low" if "moonshotai/" in model else "")
     body = llm_chat.build_chat_body(
         model=model, instructions=SYSTEM,
         input_value=items if items is not None else prompt_text,
-        tool_defs=tool_defs, max_tokens=settings.gateway_max_tokens)
+        tool_defs=tool_defs, max_tokens=settings.gateway_max_tokens, reasoning_effort=effort)
 
     async def _send(payload: dict) -> tuple[int, str]:
         try:

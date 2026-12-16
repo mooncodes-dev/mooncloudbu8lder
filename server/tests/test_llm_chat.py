@@ -176,3 +176,27 @@ def test_default_model_separate_from_primary_chain():
     # 목록에 없는 기본값은 무시하고 첫 모델로 돌아간다
     assert Settings(model="gemini-3.5-flash", gateway_key="k1",
                     gateway_url="https://x/v1/chat/completions", default_model="없는모델").default() == "gemini-3.5-flash"
+
+
+def test_nvidia_upstream_and_fallback_order():
+    s = Settings(gateway_url="https://new.xinjianya.top/v1/chat/completions", gateway_key="k1",
+                 model="gemini-3.1-pro-enhanced", model_fallbacks=("gemini-3.1-pro", "gemini-3.5-flash"),
+                 upstream2_url="https://jarvisai.to/v1", upstream2_key="k2",
+                 upstream2_models=("gpt-6-astra", "gpt-6.1-sol"),
+                 upstream3_url="https://integrate.api.nvidia.com/v1/chat/completions", upstream3_key="k3",
+                 upstream3_models=("nvidia/nemotron-3-ultra-550b-a55b", "moonshotai/kimi-k3.1-pro"),
+                 default_model="nvidia/nemotron-3-ultra-550b-a55b",
+                 fallback_order=("gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b", "gemini-3.5-flash"))
+    modes = {name: up.mode for up, name in s.ordered_models()}
+    assert modes["nvidia/nemotron-3-ultra-550b-a55b"] == "chat"
+    assert modes["gpt-6-astra"] == "responses"
+    order = [name for _up, name in s.ordered_models(s.default())]
+    assert order[0] == "nvidia/nemotron-3-ultra-550b-a55b"
+    assert order[1] == "gpt-6-astra"
+
+
+def test_chat_body_reasoning_effort():
+    body = llm_chat.build_chat_body(model="moonshotai/kimi-k3.1-pro", instructions="s", input_value="hi",
+                                    reasoning_effort="low")
+    assert body["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in llm_chat.build_chat_body(model="m", instructions="s", input_value="hi")
