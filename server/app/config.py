@@ -179,8 +179,10 @@ class Settings:
     # chat 이면 /v1/chat/completions 를 curl_cffi(Chrome impersonation)로 호출한다.
     gateway_mode: str = ""
     gateway_max_tokens: int = 0
-    model: str = "gpt-6.3-astra"
+    model: str = "gpt-6.3-astra"          # 1번 업스트림의 첫 모델
     model_fallbacks: tuple[str, ...] = ()
+    primary_models: tuple[str, ...] = ()   # 1번 업스트림 모델 목록(비우면 model + fallbacks)
+    default_model: str = ""                # UI 기본 선택(비우면 model)
     # 두 번째 업스트림(jarvisai.to 등, Responses API) — 비워 두면 쓰지 않는다.
     upstream2_url: str = ""
     upstream2_key: str = ""
@@ -236,6 +238,8 @@ class Settings:
             gateway_mode=_env("MB_GATEWAY_MODE", "").lower(),
             gateway_max_tokens=_int("MB_GATEWAY_MAX_TOKENS", 0),
             model_fallbacks=tuple(x.strip() for x in _env("MB_MODEL_FALLBACKS").split(",") if x.strip()),
+            primary_models=tuple(x.strip() for x in _env("MB_PRIMARY_MODELS").split(",") if x.strip()),
+            default_model=_env("MB_DEFAULT_MODEL"),
             upstream2_url=_env("MB_UPSTREAM2_URL") or _env("JARVIS_BASE_URL"),
             upstream2_key=_env("MB_UPSTREAM2_KEY") or _env("JARVIS_API_KEY"),
             upstream2_models=tuple(x.strip() for x in _env("MB_UPSTREAM2_MODELS").split(",") if x.strip())
@@ -268,10 +272,18 @@ class Settings:
     def plan(self, plan_id: str) -> dict:
         return PLANS.get(plan_id or "free", PLANS["free"])
 
+    def default(self) -> str:
+        """UI 기본 선택 모델 — 없으면 1번 업스트림의 첫 모델."""
+        name = (self.default_model or "").strip()
+        if name and any(name in up.models for up in self.upstreams()):
+            return name
+        return self.model
+
     def model_chain(self) -> list[str]:
-        """기본 모델 → 대체 모델 순서(중복 제거)."""
+        """1번 업스트림에서 시도할 모델 순서(중복 제거)."""
+        names = list(self.primary_models) if self.primary_models else [self.model, *self.model_fallbacks]
         out: list[str] = []
-        for name in (self.model, *self.model_fallbacks):
+        for name in names:
             name = (name or "").strip()
             if name and name not in out:
                 out.append(name)
@@ -322,9 +334,9 @@ class Settings:
             "provider": self.provider,
             "signupEnabled": self.signup_enabled,
             "demo": self.seed_demo,
-            "model": self.model,
+            "model": self.default(),
             "models": models,
-            "creditRule": {"base": credit_base(self.model), "tokenFree": CREDIT_TOKEN_FREE,
+            "creditRule": {"base": credit_base(self.default()), "tokenFree": CREDIT_TOKEN_FREE,
                            "tokenStep": CREDIT_TOKEN_STEP},
             "referral": {
                 "enabled": self.referral_enabled,

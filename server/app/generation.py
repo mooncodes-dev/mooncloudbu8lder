@@ -301,7 +301,7 @@ def create_job(project_id: str, user: dict[str, Any], kind: str, prompt: str, re
     if int(active["n"]) >= int(plan["concurrency"]):
         return {"ok": False, "status": 429, "code": "busy", "message": "동시에 만들 수 있는 앱 수를 넘었습니다.",
                 "hint": "진행 중인 생성이 끝난 뒤 다시 시도해 주세요."}
-    used_model = (model or "").strip() or settings.model
+    used_model = (model or "").strip() or settings.default()
     base_cost = 1 if settings.provider == "mock" else credit_base(used_model)
     charged, balance = billing.charge_credits(user["id"], base_cost, "generation", "project", project_id,
                                               f"{used_model} · 기본 {base_cost}크레딧"
@@ -349,7 +349,7 @@ def settle_tokens(job: dict, meta: dict, files: list[dict], prompt_text: str) ->
     total = _tokens("total_tokens") or (_tokens("input_tokens") + _tokens("output_tokens")) \
         or (_tokens("prompt_tokens") + _tokens("completion_tokens"))
     output_chars = sum(len(f.get("content") or "") for f in files)
-    model = (job.get("model") or "").strip() or settings.model
+    model = (job.get("model") or "").strip() or settings.default()
     plan_credits = {"model": model, "base": 1, "tokens": total, "estimated": False, "extra": 0, "total": 1}
     if settings.provider != "mock":
         plan_credits = credit_estimate(
@@ -461,7 +461,7 @@ async def run_job(job_id: str) -> None:
             # 생성 모델이 코드를 자꾸 깨뜨리면 다른 모델로 한 번 더 만든다(무료 중계 모델 대비).
             alt = next_model(job)
             if alt and settings.provider != "mock":
-                fallback_note = f"{job.get('model') or settings.model} → {alt}"
+                fallback_note = f"{job.get('model') or settings.default()} → {alt}"
                 job["model"] = alt
                 db.update("jobs", job_id, {"model": alt})
                 set_stage("thinking", f"{alt} 모델로 다시 만드는 중")
@@ -578,7 +578,7 @@ def next_model(job: dict) -> str:
         for name in upstream.models:
             if name not in chain:
                 chain.append(name)
-    current = (job.get("model") or "").strip() or settings.model
+    current = (job.get("model") or "").strip() or settings.default()
     if current in chain:
         index = chain.index(current)
         return chain[index + 1] if index + 1 < len(chain) else ""
@@ -796,7 +796,7 @@ async def produce_gateway(job: dict, project: dict, prompt_text: str, base_files
     names = ("lookup_docs", "web_fetch", "calc") if job["kind"] == "create" else (
         "lookup_docs", "web_fetch", "calc", "app_db_schema")
     defs = tools.tool_defs(list(names))
-    model = (job.get("model") or "").strip() or None
+    model = (job.get("model") or "").strip() or settings.default()
     payload = await call_model(prompt_text, tool_defs=defs, model=model)
     calls = function_calls(payload)
     if calls and "<file path=" not in text_of(payload):

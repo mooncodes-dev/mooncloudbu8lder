@@ -161,3 +161,18 @@ def test_next_model_walks_chain(monkeypatch):
     assert generation.next_model({"model": "gemini-3.1-pro-enhanced"}) == "gemini-3.1-pro"
     assert generation.next_model({"model": "gemini-3.1-pro"}) == "gpt-6-astra"
     assert generation.next_model({"model": "gpt-6-astra"}) == ""
+
+
+def test_default_model_separate_from_primary_chain():
+    s = Settings(gateway_url="https://new.xinjianya.top/v1/chat/completions", gateway_key="k1",
+                 model="gemini-3.1-pro-enhanced", model_fallbacks=("gemini-3.1-pro", "gemini-3.5-flash"),
+                 upstream2_url="https://jarvisai.to/v1", upstream2_key="k2",
+                 upstream2_models=("gpt-6-astra", "gpt-6.1-sol"), default_model="gpt-6-astra")
+    assert s.model_chain() == ["gemini-3.1-pro-enhanced", "gemini-3.1-pro", "gemini-3.5-flash"]
+    assert s.default() == "gpt-6-astra"
+    # 기본 모델은 두 번째 업스트림에 있으므로 chat 업스트림에는 붙지 않는다
+    assert [u.models for u in s.upstreams()] == [("gemini-3.1-pro-enhanced", "gemini-3.1-pro", "gemini-3.5-flash"),
+                                                 ("gpt-6-astra", "gpt-6.1-sol")]
+    # 목록에 없는 기본값은 무시하고 첫 모델로 돌아간다
+    assert Settings(model="gemini-3.5-flash", gateway_key="k1",
+                    gateway_url="https://x/v1/chat/completions", default_model="없는모델").default() == "gemini-3.5-flash"
