@@ -155,7 +155,7 @@ export default async function render(root, ctx) {
         </div>
         <section class="tpl-block" id="templates">
           <div class="tpl-block-head"><h2>템플릿에서 시작</h2>
-            <a href="/explore" data-link>전체 <span data-template-count>—</span>개 보기</a></div>
+            <a href="/app/templates" data-link>전체 <span data-template-count>—</span>개 보기</a></div>
           <div class="flat-grid" data-templates>${FALLBACK_TEMPLATES.map(([title, desc]) => card({ title, desc })).join('')}</div>
         </section>
       </div>

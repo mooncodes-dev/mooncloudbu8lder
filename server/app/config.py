@@ -218,6 +218,8 @@ class Settings:
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     pipeline_step_timeout: float = 240.0   # 3단 협업 단계별 상한(느린 모델은 빨리 폴백)
+    pipeline_backend_models: tuple[str, ...] = ()   # 3단 협업 백엔드 모델 순서(비우면 코드 기본값)
+    pipeline_backend_timeout: float = 0.0           # 백엔드 후보 1개당 상한(0이면 코드 기본값)
     pipeline_frontend_models: tuple[str, ...] = ()  # 3단 협업 프런트 모델 순서(비우면 코드 기본값)
     pipeline_frontend_timeout: float = 0.0          # 프런트 후보 1개당 상한(0이면 코드 기본값)
     # 부분수정(기존 프로젝트 후속 수정) 전용 코딩 에이전트 — 성치(xingchiapi) 우선, jarvisai 폴백
@@ -302,6 +304,9 @@ class Settings:
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
             pipeline_step_timeout=float(_env("MB_PIPELINE_STEP_TIMEOUT", "240") or 240),
+            pipeline_backend_models=tuple(x.strip() for x in _env("MB_PIPELINE_BACKEND_MODELS").split(",")
+                                          if x.strip()),
+            pipeline_backend_timeout=float(_env("MB_PIPELINE_BACKEND_TIMEOUT", "0") or 0),
             pipeline_frontend_models=tuple(x.strip() for x in _env("MB_PIPELINE_FRONTEND_MODELS").split(",")
                                           if x.strip()),
             pipeline_frontend_timeout=float(_env("MB_PIPELINE_FRONTEND_TIMEOUT", "0") or 0),

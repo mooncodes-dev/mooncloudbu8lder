@@ -4,14 +4,15 @@
 
   1) 총괄 아키텍트(`gpt-6-astra`, 실패 시 `nvidia/nemotron-3-ultra-550b-a55b`)
      — 파일 목록·app_db 컬렉션·팔레트·인터페이스 계약을 JSON 으로 설계
-  2) 백엔드/데이터(`nvidia/nemotron-3-ultra-550b-a55b`)
+  2) 백엔드/데이터(`gpt-6.1-sol` — jarvisai.to → openminds.one, 실패하면
+     `minimaxai/minimax-m3.1-flash` → `gemini-3.1-pro` → `nvidia/nemotron-3-ultra-550b-a55b`)
      — 타입, useCollection 훅/상태, CRUD·비즈니스 로직 파일
   3) 프런트엔드 UI(`gpt-6.1-sol` — jarvisai.to 성공 시 그대로, 실패하면 openminds.one,
      그다음 `minimaxai/minimax-m3.1-flash`, 마지막 `nvidia/nemotron-3-ultra-550b-a55b`)
      — 화면·컴포넌트·스타일 파일
 
 각 단계 모델은 `MIN_AVAILABLE` 목록 중 설정에 실제로 올라온 것만 쓴다(없으면 다음 후보).
-프런트 순서는 `MB_PIPELINE_FRONTEND_MODELS`(쉼표 구분)로 덮어쓸 수 있다.
+백엔드 순서는 `MB_PIPELINE_BACKEND_MODELS`, 프런트 순서는 `MB_PIPELINE_FRONTEND_MODELS`(쉼표 구분)로 덮어쓸 수 있다.
 `gpt-6.1-sol` 처럼 같은 모델 이름이 두 업스트림(jarvisai.to → openminds.one)에 있으면
 그 두 곳을 업스트림 순서대로 이어서 시도한다.
 빌드·수리는 기존 self-heal 이 하고, 수리 모델은 총괄 모델을 쓴다.
@@ -35,13 +36,16 @@ from .generation import (
 
 MULTI = "multi-agent-team"
 ARCHITECT_MODELS = ("gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b")
-BACKEND_MODELS = ("nvidia/nemotron-3-ultra-550b-a55b", "gpt-6-astra", "gemini-3.5-flash")
+BACKEND_MODELS = ("gpt-6.1-sol", "minimaxai/minimax-m3.1-flash", "gemini-3.1-pro",
+                  "nvidia/nemotron-3-ultra-550b-a55b")
 FRONTEND_MODELS = ("gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
                    "nvidia/nemotron-3-ultra-550b-a55b")
 FAST_ARCHITECT_TIMEOUT = 180.0   # 총괄 1순위(jarvis)는 빨리 포기하고 nemotron 으로
 # gpt-6.1-sol(추론 low)이 설계서·백엔드 인터페이스를 읽고 7~11개 UI 파일을 쓰는 데
 # 실측 100~250초가 걸린다 — 200초에서 끊으면 좋은 결과를 버리므로 후보별 상한을 넉넉히 둔다.
 FRONTEND_TIMEOUT = 300.0
+# 백엔드 1순위도 같은 gpt-6.1-sol 이라 타입·훅 파일을 쓰는 데 같은 여유가 필요하다.
+BACKEND_TIMEOUT = 300.0
 
 
 def step_timeout() -> float:
@@ -51,6 +55,17 @@ def step_timeout() -> float:
 def frontend_timeout() -> float:
     """프런트 후보 한 곳당 상한 — 환경변수(MB_PIPELINE_FRONTEND_TIMEOUT)가 있으면 그 값을 쓴다."""
     return float(getattr(settings, "pipeline_frontend_timeout", 0) or FRONTEND_TIMEOUT)
+
+
+def backend_timeout() -> float:
+    """백엔드 후보 한 곳당 상한 — 환경변수(MB_PIPELINE_BACKEND_TIMEOUT)가 있으면 그 값을 쓴다."""
+    return float(getattr(settings, "pipeline_backend_timeout", 0) or BACKEND_TIMEOUT)
+
+
+def backend_models() -> tuple[str, ...]:
+    """백엔드 모델 체인 — 환경변수 설정이 있으면 그 순서를 우선한다."""
+    configured = tuple(getattr(settings, "pipeline_backend_models", ()) or ())
+    return configured or BACKEND_MODELS
 
 
 def frontend_models() -> tuple[str, ...]:
@@ -180,7 +195,7 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
     try:
         spec, _raw, arch_usage = await _architect(prompt_text, architect, timeout=FAST_ARCHITECT_TIMEOUT)
     except GenerationError as exc:
-        fallback = [m for m in ARCHITECT_MODELS if m in _available() and m != architect] or [pick(BACKEND_MODELS)]
+        fallback = [m for m in ARCHITECT_MODELS if m in _available() and m != architect] or [pick(backend_models())]
         print(f"[pipeline] 총괄 {architect} 실패({exc.code}) → {fallback[0]}", flush=True)
         architect = fallback[0]
         spec, _raw, arch_usage = await _architect(prompt_text, architect)
@@ -201,7 +216,8 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
             for f in items) or "- (설계서에 지정된 파일이 없으면 필요한 파일을 직접 정하세요)"
 
     set_stage("tools", "백엔드 로직 구현 중")
-    backend_model = pick(BACKEND_MODELS)
+    backend_chain = backend_models()
+    backend_model = pick(backend_chain)
     backend_prompt = (
         prompt_text +
         "\n\n[총괄 설계서]\n" + _spec_text(spec) +
@@ -212,10 +228,11 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
         "패턴으로 저장하고 localStorage 는 쓰지 마세요. 화면 컴포넌트는 만들지 말고, 훅·타입·유틸만 export 하세요. "
         "파일 블록만 출력합니다."
     )
+    available_backend_chain = [m for m in backend_chain if m in _available()] or [backend_model]
     backend_files, backend_used = await _files_of_step(
-        backend_prompt, [m for m in BACKEND_MODELS if m in _available()] or [backend_model],
+        backend_prompt, available_backend_chain,
         tools.tool_defs(["lookup_docs", "app_db_schema"]) if job["kind"] != "create" else tools.tool_defs(["lookup_docs"]),
-        project, usage, used)
+        project, usage, used, timeout=backend_timeout())
     backend_model = backend_used or backend_model
     steps.append({"step": 2, "role": "backend", "model": backend_model, "files": len(backend_files),
                   "tokens": usage.get("total_tokens", 0)})

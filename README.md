@@ -162,9 +162,9 @@ data/              SQLite, builds/, work/  (배포 시 볼륨)
 
 ## 생성 흐름
 
-- **새 앱**: `multi-agent-team`(기본) = 3단 협업 — 1) 총괄 `gpt-6-astra`(jarvisai) → 2) 백엔드 `nvidia/nemotron-3-ultra-550b-a55b`
-  → 3) 프런트 `gpt-6.1-sol`(jarvisai → openminds.one 폴백) → 4) esbuild + self-heal.
-  프런트 후보 순서는 `MB_PIPELINE_FRONTEND_MODELS`, 후보당 상한은 `MB_PIPELINE_FRONTEND_TIMEOUT`(기본 300초)로 바꾼다.
+- **새 앱**: `multi-agent-team`(기본) = 3단 협업 — 1) 총괄 `gpt-6-astra`(jarvisai) → 2) 백엔드 `gpt-6.1-sol`(jarvisai → openminds.one 폴백) → `minimaxai/minimax-m3.1-flash` → `gemini-3.1-pro` → `nvidia/nemotron-3-ultra-550b-a55b`
+  → 3) 프런트 `gpt-6.1-sol`(jarvisai → openminds.one 폴백) → `minimaxai/minimax-m3.1-flash` → `nvidia/nemotron-3-ultra-550b-a55b` → 4) esbuild + self-heal.
+  백엔드·프런트 후보 순서는 `MB_PIPELINE_BACKEND_MODELS`·`MB_PIPELINE_FRONTEND_MODELS`, 후보당 상한은 `MB_PIPELINE_BACKEND_TIMEOUT`·`MB_PIPELINE_FRONTEND_TIMEOUT`(각 기본 300초)로 바꾼다.
 - **부분수정(기존 프로젝트 후속 수정)**: `agent_edit.py` 의 도구 호출 코딩 에이전트가 맡는다.
   모델이 `list_files`·`read_file`·`write_file`·`edit_file`·`delete_file`·`check_files`·`check_build` 를 실제로 호출하며
   파일을 읽고 고치고 검증하는 멀티턴 Responses 루프다(파일 블록 출력 방식이 아니다).

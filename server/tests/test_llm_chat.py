@@ -311,6 +311,134 @@ def test_pipeline_frontend_chain_default_and_env_override(monkeypatch):
     assert Settings.from_env().pipeline_frontend_timeout == 260.0
 
 
+def test_pipeline_backend_chain_default_and_env_override(monkeypatch):
+    from server.app import pipeline
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "pipeline_backend_models", ())
+    monkeypatch.setattr(settings, "pipeline_backend_timeout", 0)
+    assert pipeline.BACKEND_MODELS == ("gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
+                                       "gemini-3.1-pro", "nvidia/nemotron-3-ultra-550b-a55b")
+    assert pipeline.backend_models() == pipeline.BACKEND_MODELS
+    # 맨 뒤 폴백은 nemotron, 기존 1순위였던 nemotron·gpt-6-astra·gemini-3.5-flash 는 빠진다
+    assert pipeline.BACKEND_MODELS[-1] == "nvidia/nemotron-3-ultra-550b-a55b"
+    assert "gpt-6-astra" not in pipeline.BACKEND_MODELS
+    assert "gemini-3.5-flash" not in pipeline.BACKEND_MODELS
+    assert pipeline.backend_timeout() == pipeline.BACKEND_TIMEOUT == 300.0
+    monkeypatch.setattr(settings, "pipeline_backend_timeout", 240)
+    assert pipeline.backend_timeout() == 240.0
+    monkeypatch.setattr(settings, "pipeline_backend_models", ("custom/back", "custom/backup"))
+    assert pipeline.backend_models() == ("custom/back", "custom/backup")
+    monkeypatch.setenv("MB_PIPELINE_BACKEND_MODELS", " custom/back, custom/backup , ")
+    assert Settings.from_env().pipeline_backend_models == ("custom/back", "custom/backup")
+    monkeypatch.setenv("MB_PIPELINE_BACKEND_TIMEOUT", "280")
+    assert Settings.from_env().pipeline_backend_timeout == 280.0
+
+
+def test_pipeline_backend_chain_attempt_order_through_upstreams(monkeypatch):
+    import asyncio
+
+    from server.app import generation, pipeline
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "gateway_url", "https://new.xinjianya.top/v1/chat/completions")
+    monkeypatch.setattr(settings, "gateway_key", "k1")
+    monkeypatch.setattr(settings, "gateway_mode", "chat")
+    monkeypatch.setattr(settings, "model", "gemini-3.1-pro-enhanced")
+    monkeypatch.setattr(settings, "model_fallbacks", ("gemini-3.1-pro", "gemini-3.5-flash"))
+    monkeypatch.setattr(settings, "primary_models", ())
+    monkeypatch.setattr(settings, "upstream3_url", "https://integrate.api.nvidia.com/v1/chat/completions")
+    monkeypatch.setattr(settings, "upstream3_key", "k3")
+    monkeypatch.setattr(settings, "upstream3_models", ("nvidia/nemotron-3-ultra-550b-a55b",
+                                                       "minimaxai/minimax-m3.1-flash"))
+    monkeypatch.setattr(settings, "upstream2_url", "https://jarvisai.to/v1")
+    monkeypatch.setattr(settings, "upstream2_key", "k2")
+    monkeypatch.setattr(settings, "upstream2_models", ("gpt-6-astra", "gpt-6.1-sol"))
+    monkeypatch.setattr(settings, "upstream2_reasoning", "low")
+    monkeypatch.setattr(settings, "upstream4_url", "https://openminds.one/v1")
+    monkeypatch.setattr(settings, "upstream4_key", "k4")
+    monkeypatch.setattr(settings, "upstream4_models", ("gpt-6.1-sol",))
+    monkeypatch.setattr(settings, "upstream4_reasoning", "low")
+    monkeypatch.setattr(pipeline, "_available", lambda: {
+        "gemini-3.1-pro-enhanced", "gemini-3.1-pro", "gemini-3.5-flash",
+        "nvidia/nemotron-3-ultra-550b-a55b", "minimaxai/minimax-m3.1-flash",
+        "gpt-6-astra", "gpt-6.1-sol",
+    })
+
+    seen = []
+
+    async def fake_responses(upstream, model, prompt_text, tool_defs, items, timeout=None):
+        seen.append((upstream.url, model))
+        raise generation.GenerationError("upstream", "503")
+
+    async def fake_chat(upstream, model, prompt_text, tool_defs, items, timeout=None):
+        seen.append((upstream.url, model))
+        raise generation.GenerationError("upstream", "503")
+
+    monkeypatch.setattr(generation, "_post_responses", fake_responses)
+    monkeypatch.setattr(generation, "_post_chat", fake_chat)
+    try:
+        asyncio.run(generation.call_model("백엔드", models=list(pipeline.backend_models()), timeout=300))
+        raise AssertionError("모든 후보가 실패하면 GenerationError 여야 한다")
+    except generation.GenerationError:
+        pass
+    # gpt-6.1-sol 은 jarvisai.to → openminds.one, 그다음 NVIDIA minimax, gateway gemini-3.1-pro, 맨 뒤 nemotron
+    assert seen == [
+        ("https://jarvisai.to/v1", "gpt-6.1-sol"),
+        ("https://openminds.one/v1", "gpt-6.1-sol"),
+        ("https://integrate.api.nvidia.com/v1/chat/completions", "minimaxai/minimax-m3.1-flash"),
+        ("https://new.xinjianya.top/v1/chat/completions", "gemini-3.1-pro"),
+        ("https://integrate.api.nvidia.com/v1/chat/completions", "nvidia/nemotron-3-ultra-550b-a55b"),
+    ]
+
+
+def test_pipeline_backend_chain_filters_unavailable_and_uses_backend_timeout(monkeypatch):
+    import asyncio
+    import json
+
+    from server.app import pipeline
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "pipeline_backend_models", ())
+    monkeypatch.setattr(settings, "pipeline_backend_timeout", 0)
+    monkeypatch.setattr(pipeline, "_available", lambda: {
+        "gpt-6-astra", "minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3-ultra-550b-a55b",
+        "gpt-6.1-sol",
+    })
+    spec = {"appTitle": "할 일", "palette": {}, "collections": [], "files": [
+        {"path": "src/types.ts", "role": "backend", "desc": "타입"},
+        {"path": "src/App.tsx", "role": "frontend", "desc": "화면"},
+    ]}
+    backend_call = {}
+
+    async def fake_call_model(step_prompt, **kwargs):
+        models = list(kwargs.get("models") or [])
+        if "[총괄 아키텍트 역할]" in step_prompt:
+            return {"output_text": json.dumps(spec, ensure_ascii=False),
+                    "usage": {"total_tokens": 100}, "_model": models[0]}
+        if "[백엔드 엔지니어 역할]" in step_prompt:
+            backend_call["models"] = models
+            backend_call["timeout"] = kwargs.get("timeout")
+            # 1순위 gpt-6.1-sol 이 실패해 call_model 이 2순위로 넘어간 결과
+            return {"output_text": '<file path="src/types.ts">\nexport interface Todo { id: string; title: string; }\n</file>',
+                    "usage": {"total_tokens": 200}, "_model": "minimaxai/minimax-m3.1-flash"}
+        return {"output_text": '<file path="src/App.tsx">\nexport default function App() { return <div>할 일</div>; }\n</file>',
+                "usage": {"total_tokens": 300}, "_model": models[0]}
+
+    monkeypatch.setattr(pipeline, "call_model", fake_call_model)
+    _files, meta, _used, _warnings = asyncio.run(pipeline.run_pipeline(
+        {"id": "job_b", "kind": "create"}, {"id": "prj_b", "name": "할 일"},
+        "할 일 앱", [], lambda *_: None))
+    # 설정에 없는 gemini-3.1-pro 는 빠지고, 남은 후보가 체인 순서 그대로 전달된다
+    assert backend_call == {
+        "models": ["gpt-6.1-sol", "minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3-ultra-550b-a55b"],
+        "timeout": 300.0,
+    }
+    steps = meta["pipeline"]["steps"]
+    assert steps[1]["role"] == "backend" and steps[1]["model"] == "minimaxai/minimax-m3.1-flash"
+    assert "2:minimaxai/minimax-m3.1-flash" in pipeline.summary_note(meta)
+
+
 def test_pipeline_frontend_sol_first_fallback_reports_actual_model_and_union_repair(monkeypatch):
     import asyncio
     import json
@@ -328,6 +456,7 @@ def test_pipeline_frontend_sol_first_fallback_reports_actual_model_and_union_rep
         {"path": "src/App.tsx", "role": "frontend", "desc": "화면"},
     ]}
     seen_models = []
+    backend_seen = []
 
     async def fake_call_model(step_prompt, **kwargs):
         models = list(kwargs.get("models") or [])
@@ -335,6 +464,7 @@ def test_pipeline_frontend_sol_first_fallback_reports_actual_model_and_union_rep
             return {"output_text": json.dumps(spec, ensure_ascii=False),
                     "usage": {"total_tokens": 100}, "_model": models[0]}
         if "[백엔드 엔지니어 역할]" in step_prompt:
+            backend_seen.append(models)
             return {"output_text": '<file path="src/types.ts">\nexport interface WaterEntry { id: string; amount: number; }\n</file>',
                     "usage": {"total_tokens": 200}, "_model": models[0]}
         seen_models.append(models)
@@ -347,11 +477,13 @@ def test_pipeline_frontend_sol_first_fallback_reports_actual_model_and_union_rep
     files, meta, _used, _warnings = asyncio.run(pipeline.run_pipeline(
         {"id": "job_t", "kind": "create"}, {"id": "prj_t", "name": "물 기록"},
         "물 마시기 기록 앱", [], lambda *_: None))
+    assert backend_seen == [["gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
+                             "nvidia/nemotron-3-ultra-550b-a55b"]]
     assert seen_models == [["gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
                             "nvidia/nemotron-3-ultra-550b-a55b"]]
     steps = meta["pipeline"]["steps"]
     assert [s["model"] for s in steps] == [
-        "gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b", "minimaxai/minimax-m3.1-flash"]
+        "gpt-6-astra", "gpt-6.1-sol", "minimaxai/minimax-m3.1-flash"]
     assert "3:minimaxai/minimax-m3.1-flash" in pipeline.summary_note(meta)
     fixed, changed = generation.fix_swapped_unions(files)
     app = next(f for f in fixed if f["path"] == "src/App.tsx")
