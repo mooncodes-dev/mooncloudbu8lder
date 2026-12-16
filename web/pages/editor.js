@@ -58,7 +58,7 @@ export default async function render(root, ctx) {
           <textarea class="grow" style="min-width:0;resize:vertical" rows="3" aria-label="만들거나 수정할 내용" placeholder="어떤 앱을 만들어 볼까요?"></textarea>
           <button class="btn btn-primary" type="submit" aria-label="보내기" title="보내기" disabled>${glyph('M22 2 2 10l8 4 4 8 8-20ZM10 14 22 2')}</button>
         </div>
-        <div class="chat-meta"><span data-credit-hint>기본 1크레딧 + 토큰 초과분</span><span>엔터로 전송 · 시프트+엔터로 줄바꿈</span></div>
+        <div class="chat-meta"><span data-credit-hint>기본 크레딧 + 토큰 초과분 (4,000토큰 초과 40,000토큰마다 +1)</span><span>엔터로 전송 · 시프트+엔터로 줄바꿈</span></div>
       </form>
     </aside>
     <main class="editor-main" style="min-width:0;min-height:0">
@@ -84,7 +84,7 @@ export default async function render(root, ctx) {
   const log = $('.chat-log'), form = $('.chat-input'), input = $('textarea'), submit = $('button[type="submit"]');
   const pane = $('[data-pane]'), shell = $('.preview-shell');
   const creditHint = $('[data-credit-hint]');
-  if (creditHint) creditHint.textContent = '기본 1크레딧 + 토큰 초과분';
+  if (creditHint) creditHint.textContent = '기본 크레딧 + 토큰 초과분 (4,000토큰 초과 40,000토큰마다 +1)';
   const current = v => Number(v.versionNo) === Number(project.currentVersion);
   const completion = v => `v${v.versionNo} 생성 완료 · ${v.note || v.title || '앱을 만들었습니다.'}${time(v.createdAt) ? ' · ' + time(v.createdAt) : ''}`;
   function message(role, text) {

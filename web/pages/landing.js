@@ -195,7 +195,10 @@ export default async function render(root, ctx) {
     const note = page.querySelector('[data-cost]');
     if (!note || !picked) return;
     const base = picked.credits || 1;
-    note.textContent = `${picked.label || picked.id} · 기본 ${base}크레딧 (4,000토큰 초과 4,000토큰마다 +1)` +
+    const rule = state.config?.creditRule || {};
+    const freeTokens = count(rule.tokenFree ?? 4000);
+    const stepTokens = count(rule.tokenStep ?? 40000);
+    note.textContent = `${picked.label || picked.id} · 기본 ${base}크레딧 (${freeTokens}토큰 초과 ${stepTokens}토큰마다 +1)` +
       (user ? ` · 보유 ${count(user.credits)}크레딧` : '');
   }
   modelPick?.addEventListener('change', costNote, { signal });

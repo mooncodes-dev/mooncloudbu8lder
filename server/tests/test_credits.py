@@ -131,10 +131,12 @@ def test_model_credit_tiers():
     assert credit_base("gemini-3.1-pro") == 2
     assert credit_base("gemini-3.1-pro-enhanced") == 3
     assert credit_base("gpt-6-astra") == 3
-    # 4,000토큰까지 포함, 4,000토큰마다 +1
-    assert [credit_token_extra(n) for n in (0, 3_999, 4_000, 4_001, 8_000, 8_001)] == [0, 0, 0, 1, 1, 2]
+    # 4,000토큰까지 포함, 초과 40,000토큰마다 +1(기존 요율의 0.1배)
+    assert [credit_token_extra(n) for n in (0, 3_999, 4_000, 4_001, 43_000, 44_000, 44_001, 84_001)] == [0, 0, 0, 1, 1, 1, 2, 3]
+    plan = credit_estimate("gpt-6-astra", total_tokens=36_074)
+    assert (plan["base"], plan["extra"], plan["total"]) == (3, 1, 4)
     plan = credit_estimate("gemini-3.1-pro", total_tokens=9_000)
-    assert (plan["base"], plan["extra"], plan["total"]) == (2, 2, 4)
+    assert (plan["base"], plan["extra"], plan["total"]) == (2, 1, 3)
     guessed = credit_estimate("gemini-3.5-flash", prompt_chars=0, output_chars=0)
     assert guessed["estimated"] is True and guessed["total"] == 1
 
@@ -151,13 +153,14 @@ def test_settle_tokens_charges_overage(new_user, monkeypatch):
                        "status": "running", "stage": "compiling", "credits_charged": 3,
                        "provider": "gateway", "model": "gpt-6-astra", "created_at": db.now_ms()})
     job = db.q1("SELECT * FROM jobs WHERE id = ?", ("job_settle",))
-    result = generation.settle_tokens(job, {"usage": {"total_tokens": 9_000}},
+    result = generation.settle_tokens(job, {"usage": {"total_tokens": 45_000}},
                                       [{"path": "src/App.tsx", "content": "x" * 500}], "프롬프트")
     assert result["base"] == 3 and result["extra"] == 2 and result["total"] == 5
     assert result["totalCharged"] == 5
     assert db.q1("SELECT credits FROM users WHERE id = ?", (uid,))["credits"] == 3
     rows = db.q("SELECT * FROM credit_ledger WHERE user_id = ? AND kind = 'generation_tokens'", (uid,))
     assert len(rows) == 1 and "gpt-6-astra" in rows[0]["note"] and "토큰" in rows[0]["note"]
+    assert "40,000토큰마다 +1" in rows[0]["note"]
     assert db.q1("SELECT credits_charged FROM jobs WHERE id = ?", ("job_settle",))["credits_charged"] == 5
 
 

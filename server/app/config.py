@@ -86,7 +86,7 @@ MODEL_BASE_CREDITS = {
 }
 CREDIT_DEFAULT_BASE = 2          # 목록에 없는 모델
 CREDIT_TOKEN_FREE = 4_000        # 이 토큰까지는 기본 요금에 포함
-CREDIT_TOKEN_STEP = 4_000        # 이 단위마다 +1 크레딧
+CREDIT_TOKEN_STEP = 40_000       # 초과 토큰 40,000마다 +1 크레딧(기존 요율의 0.1배, 정수 원장 유지)
 
 
 def credit_base(model: str) -> int:
@@ -104,7 +104,7 @@ def credit_base(model: str) -> int:
 
 
 def credit_token_extra(total_tokens: int) -> int:
-    """4,000토큰까지 포함, 초과 4,000토큰마다 1크레딧. 최대 12크레딧."""
+    """4,000토큰까지 포함, 초과 40,000토큰마다 1크레딧(정수 원장). 최대 12크레딧."""
     try:
         total = int(total_tokens or 0)
     except (TypeError, ValueError):
@@ -211,6 +211,7 @@ class Settings:
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     pipeline_step_timeout: float = 240.0   # 3단 협업 단계별 상한(느린 모델은 빨리 폴백)
+    pipeline_frontend_models: tuple[str, ...] = ()  # 3단 협업 프런트 모델 순서(비우면 코드 기본값)
     max_concurrency: int = 2
     queue_wait: float = 180.0
     node_bin: str = "node"
@@ -276,6 +277,8 @@ class Settings:
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
             pipeline_step_timeout=float(_env("MB_PIPELINE_STEP_TIMEOUT", "240") or 240),
+            pipeline_frontend_models=tuple(x.strip() for x in _env("MB_PIPELINE_FRONTEND_MODELS").split(",")
+                                          if x.strip()),
             max_concurrency=_int("MB_MAX_CONCURRENCY", 2),
             queue_wait=float(_env("MB_QUEUE_WAIT", "180") or 180),
             node_bin=_env("MB_NODE_BIN", "node"),

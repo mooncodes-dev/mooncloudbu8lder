@@ -367,7 +367,8 @@ def settle_tokens(job: dict, meta: dict, files: list[dict], prompt_text: str) ->
         ok, _balance = billing.charge_credits(
             job["user_id"], extra, "generation_tokens", "job", job["id"],
             f"{model} · 토큰 {plan_credits['tokens']:,}{' 추정' if plan_credits['estimated'] else ''} "
-            f"· 기본 {plan_credits['base']} + 토큰 {extra}" + (f" · {pipe_note}" if pipe_note else ""))
+            f"· 기본 {plan_credits['base']} + 토큰 {extra} "
+            f"(4,000토큰 초과 40,000토큰마다 +1)" + (f" · {pipe_note}" if pipe_note else ""))
         charged_extra = extra if ok else 0
         if not ok:
             note_extra = f"잔액 부족으로 {extra}크레딧 미정산"
@@ -635,10 +636,14 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
                 raise
             continue
         if text_of(out).strip() or function_calls(out):
+            if isinstance(out, dict):
+                out["_model"] = model
             return out
         print(f"[generate] {upstream.mode} {model} 빈 응답", flush=True)
         last_error = GenerationError("upstream", "모델이 빈 응답을 보냈습니다.")
         if final:
+            if isinstance(out, dict):
+                out["_model"] = model
             return out
     raise last_error or GenerationError("upstream", "모델이 응답하지 않았습니다.")
 

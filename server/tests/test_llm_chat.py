@@ -212,6 +212,67 @@ def test_pipeline_helpers():
     assert pipeline.MULTI == "multi-agent-team"
 
 
+def test_pipeline_frontend_chain_default_and_env_override(monkeypatch):
+    from server.app import pipeline
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "pipeline_frontend_models", ())
+    assert pipeline.frontend_models() == ("gemini-3.5-flash", "minimaxai/minimax-m3.1-flash",
+                                         "nvidia/nemotron-3-ultra-550b-a55b")
+    assert "moonshotai/kimi-k3.1-pro" not in pipeline.FRONTEND_MODELS
+    monkeypatch.setattr(settings, "pipeline_frontend_models", ("custom/front", "custom/backup"))
+    assert pipeline.frontend_models() == ("custom/front", "custom/backup")
+    monkeypatch.setenv("MB_PIPELINE_FRONTEND_MODELS", " custom/front, custom/backup , ")
+    assert Settings.from_env().pipeline_frontend_models == ("custom/front", "custom/backup")
+
+
+def test_pipeline_frontend_gemini_first_fallback_reports_actual_model_and_union_repair(monkeypatch):
+    import asyncio
+    import json
+
+    from server.app import generation, pipeline
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "pipeline_frontend_models", ())
+    monkeypatch.setattr(pipeline, "_available", lambda: {
+        "gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b", "gemini-3.5-flash",
+        "minimaxai/minimax-m3.1-flash",
+    })
+    spec = {"appTitle": "물 기록", "palette": {}, "collections": [], "files": [
+        {"path": "src/types.ts", "role": "backend", "desc": "타입"},
+        {"path": "src/App.tsx", "role": "frontend", "desc": "화면"},
+    ]}
+    seen_models = []
+
+    async def fake_call_model(step_prompt, **kwargs):
+        models = list(kwargs.get("models") or [])
+        if "[총괄 아키텍트 역할]" in step_prompt:
+            return {"output_text": json.dumps(spec, ensure_ascii=False),
+                    "usage": {"total_tokens": 100}, "_model": models[0]}
+        if "[백엔드 엔지니어 역할]" in step_prompt:
+            return {"output_text": '<file path="src/types.ts">\nexport interface WaterEntry { id: string; amount: number; }\n</file>',
+                    "usage": {"total_tokens": 200}, "_model": models[0]}
+        seen_models.append(models)
+        if models == ["gemini-3.5-flash"]:
+            raise generation.GenerationError("upstream_timeout", "제한 시간 초과")
+        return {"output_text": '<file path="src/App.tsx">\nconst [e, setE] = useState<WaterEntry null |>(null);\nexport default function App() { return <div>{e?.amount}</div>; }\n</file>',
+                "usage": {"total_tokens": 300}, "_model": models[0]}
+
+    monkeypatch.setattr(pipeline, "call_model", fake_call_model)
+    files, meta, _used, _warnings = asyncio.run(pipeline.run_pipeline(
+        {"id": "job_t", "kind": "create"}, {"id": "prj_t", "name": "물 기록"},
+        "물 마시기 기록 앱", [], lambda *_: None))
+    assert seen_models[0] == ["gemini-3.5-flash"]
+    assert seen_models[1] == ["minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3-ultra-550b-a55b"]
+    steps = meta["pipeline"]["steps"]
+    assert [s["model"] for s in steps] == [
+        "gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b", "minimaxai/minimax-m3.1-flash"]
+    assert "3:minimaxai/minimax-m3.1-flash" in pipeline.summary_note(meta)
+    fixed, changed = generation.fix_swapped_unions(files)
+    app = next(f for f in fixed if f["path"] == "src/App.tsx")
+    assert changed == 1 and "WaterEntry | null" in app["content"]
+
+
 def test_multi_agent_is_selectable_and_default(monkeypatch):
     from server.app import generation
     from server.app.config import settings
