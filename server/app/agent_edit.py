@@ -100,11 +100,24 @@ def agent_upstreams() -> list[Upstream]:
 
 
 def agent_attempts() -> list[tuple[Upstream, str]]:
-    """(업스트림, 모델) 시도 순서 — 성치의 모델들을 먼저, 그다음 jarvisai."""
+    """(업스트림, 모델) 시도 순서 — 성치의 모델들을 먼저, 그다음 jarvisai.
+
+    `MB_AGENT_LAST_RESORT_MODELS` 를 지정하면 그 모델들을 맨 뒤에 붙인다(기본은 비어 있음 =
+    명세대로 성치→jarvisai 만). 두 곳이 동시에 503 일 때만 쓰는 비상용이다.
+    """
     attempts: list[tuple[Upstream, str]] = []
     for upstream in agent_upstreams():
         for model in upstream.models:
             attempts.append((upstream, model))
+    known = {model for _up, model in attempts}
+    for name in tuple(settings.agent_last_resort_models or ()):
+        if name in known:
+            continue
+        for upstream in settings.upstreams():
+            if name in upstream.models:
+                attempts.append((upstream, name))
+                known.add(name)
+                break
     return attempts
 
 

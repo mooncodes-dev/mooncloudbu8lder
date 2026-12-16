@@ -66,6 +66,29 @@ def test_tools_guard_paths_and_db_client():
     assert "src/components/DealList.tsx" not in ws.files
 
 
+def test_agent_last_resort_is_opt_in(monkeypatch):
+    monkeypatch.setattr(settings, "agent_url", "https://api.xingchiapi.com/v1/responses")
+    monkeypatch.setattr(settings, "agent_key", "xc-key")
+    monkeypatch.setattr(settings, "agent_models", ("gpt-6.1-sol",))
+    monkeypatch.setattr(settings, "agent_fallback_models", ())
+    monkeypatch.setattr(settings, "upstream2_url", "https://jarvisai.to/v1")
+    monkeypatch.setattr(settings, "upstream2_key", "jarvis-key")
+    monkeypatch.setattr(settings, "upstream2_models", ("gpt-6.1-sol",))
+    monkeypatch.setattr(settings, "upstream3_url", "https://integrate.api.nvidia.com/v1/chat/completions")
+    monkeypatch.setattr(settings, "upstream3_key", "nv-key")
+    monkeypatch.setattr(settings, "upstream3_models", ("minimaxai/minimax-m3.1-flash",))
+    monkeypatch.setattr(settings, "upstream4_url", "")
+    monkeypatch.setattr(settings, "upstream4_key", "")
+
+    monkeypatch.setattr(settings, "agent_last_resort_models", ())
+    assert [model for _up, model in agent_edit.agent_attempts()] == ["gpt-6.1-sol", "gpt-6.1-sol"]
+
+    monkeypatch.setattr(settings, "agent_last_resort_models", ("minimaxai/minimax-m3.1-flash",))
+    attempts = agent_edit.agent_attempts()
+    assert [model for _up, model in attempts][-1] == "minimaxai/minimax-m3.1-flash"
+    assert attempts[-1][0].mode == "chat" and attempts[-1][0].url.startswith("https://integrate.api.nvidia")
+
+
 def test_agent_attempts_put_xingchi_first_then_jarvis(monkeypatch):
     monkeypatch.setattr(settings, "agent_url", "https://api.xingchiapi.com/v1/responses")
     monkeypatch.setattr(settings, "agent_key", "xc-key")

@@ -230,6 +230,7 @@ class Settings:
     agent_budget: float = 900.0         # 부분수정 한 건의 도구 루프 전체 시간 예산(초)
     agent_max_turns: int = 10
     agent_fallback_models: tuple[str, ...] = ()
+    agent_last_resort_models: tuple[str, ...] = ()   # 성치·jarvisai가 모두 죽었을 때만 추가로 쓸 모델(기본 없음)
     max_concurrency: int = 2
     queue_wait: float = 180.0
     node_bin: str = "node"
@@ -314,6 +315,8 @@ class Settings:
             agent_budget=float(_env("MB_AGENT_BUDGET", "900") or 900),
             agent_max_turns=_int("MB_AGENT_MAX_TURNS", 10),
             agent_fallback_models=tuple(x.strip() for x in _env("MB_AGENT_FALLBACK_MODELS").split(",") if x.strip()),
+            agent_last_resort_models=tuple(x.strip() for x in _env("MB_AGENT_LAST_RESORT_MODELS").split(",")
+                                          if x.strip()),
             max_concurrency=_int("MB_MAX_CONCURRENCY", 2),
             queue_wait=float(_env("MB_QUEUE_WAIT", "180") or 180),
             node_bin=_env("MB_NODE_BIN", "node"),
