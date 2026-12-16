@@ -24,8 +24,12 @@ export class ApiError extends Error {
 export async function api(path, { method = 'GET', body, headers = {} } = {}) {
   const options = { method, credentials: 'same-origin', headers: { Accept: 'application/json', ...headers } };
   if (body !== undefined) {
-    options.headers['Content-Type'] = 'application/json';
-    options.body = JSON.stringify(body);
+    if (typeof FormData !== 'undefined' && body instanceof FormData) {
+      options.body = body; // 브라우저가 multipart 경계를 붙인다
+    } else {
+      options.headers['Content-Type'] = 'application/json';
+      options.body = JSON.stringify(body);
+    }
   }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     const csrf = cookie('mb_csrf') || state.csrf;
@@ -257,50 +261,73 @@ const NAV = [
   { href: '/app/billing', label: '요금·크레딧', icon: 'credit' },
 ];
 
-export function shell(active, content) {
+const BROWSE = [
+  { href: '/explore', label: '공개 갤러리', icon: 'eye' },
+  { href: '/', label: '소개 화면', icon: 'info' },
+];
+
+export function shell(active, content, options = {}) {
   const user = state.user || {};
   const credits = user.credits ?? 0;
+  const link = (item) => `<a href="${item.href}" data-link class="${active === item.href || item.match?.(active) ? 'is-active' : ''}">${icon(item.icon)}<span>${item.label}</span></a>`;
   return `
-  <div class="app-shell">
-    <aside class="sidebar">
+  <div class="app-shell${options.full ? ' is-full' : ''}">
+    <aside class="sidebar" aria-label="사이드바">
       <a class="side-brand" href="/app" data-link>${logo(26)}<span>Moon Builder <em>Cloud</em></span></a>
-      <nav class="side-nav" aria-label="앱 메뉴">
-        ${NAV.map((item) => `<a href="${item.href}" data-link class="${active === item.href || item.match?.(active) ? 'is-active' : ''}">${icon(item.icon)}${item.label}</a>`).join('')}
-        ${user.role === 'admin' ? `<a href="/admin" data-link class="${active === '/admin' ? 'is-active' : ''}">${icon('shield')}관리자</a>` : ''}
+      <a class="side-new" href="/app?new=1" data-link>${icon('plus', 17)}<span>새 앱 만들기</span></a>
+      <nav class="side-nav" aria-label="워크스페이스 메뉴">
+        <span class="side-label">워크스페이스</span>
+        ${NAV.map(link).join('')}
+        ${user.role === 'admin' ? `<a href="/admin" data-link class="${active === '/admin' ? 'is-active' : ''}">${icon('shield')}<span>관리자</span></a>` : ''}
       </nav>
-      <div class="side-credit">
-        <div class="side-credit-head"><span>크레딧</span><b data-credit-balance>${fmt.number(credits)}</b></div>
-        <div class="meter"><span style="width:${Math.min(100, Math.round((credits / Math.max(1, state.limits?.monthlyCredits || 5)) * 100))}%"></span></div>
-        <a href="/app/billing" data-link class="side-credit-link">${fmt.plan(user.plan)} · 충전하기</a>
-      </div>
-      <div class="side-user">
-        <div class="avatar">${esc((user.name || 'M').slice(0, 1))}</div>
-        <div><strong>${esc(user.name || '')}</strong><span>${esc(user.email || '')}</span></div>
-        <button class="icon-btn" data-logout aria-label="로그아웃">${icon('logout', 18)}</button>
+      <nav class="side-nav side-nav-quiet" aria-label="둘러보기 메뉴">
+        <span class="side-label">둘러보기</span>
+        ${BROWSE.map(link).join('')}
+      </nav>
+      <div class="side-foot">
+        <div class="side-credit">
+          <div class="side-credit-head"><span>크레딧</span><b data-credit-balance>${fmt.number(credits)}</b></div>
+          <div class="meter"><span style="width:${Math.min(100, Math.round((credits / Math.max(1, state.limits?.monthlyCredits || 5)) * 100))}%"></span></div>
+          <a href="/app/billing" data-link class="side-credit-link">${fmt.plan(user.plan)} · 충전하기</a>
+        </div>
+        <div class="side-user">
+          <div class="avatar">${esc((user.name || 'M').slice(0, 1))}</div>
+          <div class="side-user-text"><strong>${esc(user.name || '')}</strong><span>${esc(user.email || '')}</span></div>
+          <button class="icon-btn" data-logout aria-label="로그아웃">${icon('logout', 18)}</button>
+        </div>
       </div>
     </aside>
+    <div class="drawer-back" data-drawer-close hidden></div>
     <div class="mobile-bar">
+      <button class="icon-btn" data-drawer aria-label="메뉴 열기" aria-expanded="false">${icon('menu', 22)}</button>
       <a href="/app" data-link class="side-brand">${logo(24)}<span>Moon Builder</span></a>
-      <button class="icon-btn" data-drawer aria-label="메뉴 열기">${icon('menu', 22)}</button>
+      <a href="/app?new=1" data-link class="icon-btn" aria-label="새 앱 만들기" title="새 앱 만들기">${icon('plus', 20)}</a>
     </div>
-    <main class="app-main" id="main">${content}</main>
+    <main class="app-main${options.full ? ' app-main-full' : ''}" id="main">${content}</main>
   </div>`;
 }
 
 export function bindShell(root) {
+  const sidebar = root.querySelector('.sidebar');
+  const back = root.querySelector('[data-drawer-close]');
+  const toggleDrawer = (open) => {
+    if (!sidebar) return;
+    sidebar.classList.toggle('is-open', open);
+    document.body.classList.toggle('drawer-open', open);
+    root.querySelector('[data-drawer]')?.setAttribute('aria-expanded', String(open));
+    if (back) back.hidden = !open;
+  };
   root.querySelector('[data-logout]')?.addEventListener('click', async () => {
     try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
     state.user = null;
     navigate('/');
   });
-  root.querySelector('[data-drawer]')?.addEventListener('click', () => {
-    document.querySelector('.sidebar')?.classList.toggle('is-open');
-    document.body.classList.toggle('drawer-open');
-  });
-  root.querySelectorAll('.sidebar a[data-link]').forEach((a) => a.addEventListener('click', () => {
-    document.querySelector('.sidebar')?.classList.remove('is-open');
-    document.body.classList.remove('drawer-open');
-  }));
+  root.querySelector('[data-drawer]')?.addEventListener('click', () => toggleDrawer(!sidebar?.classList.contains('is-open')));
+  back?.addEventListener('click', () => toggleDrawer(false));
+  sidebar?.querySelectorAll('a[data-link]').forEach((a) => a.addEventListener('click', () => toggleDrawer(false)));
+  const onKey = (e) => { if (e.key === 'Escape') toggleDrawer(false); };
+  document.addEventListener('keydown', onKey);
+  return () => document.removeEventListener('keydown', onKey);
 }
 
 /* ── 라우터 ──────────────────────────────────────────────────────────── */
@@ -402,7 +429,7 @@ async function render() {
   if (route.options.protected) {
     const ok = await ensureSession();
     if (!ok) {
-      navigate(`/login?next=${encodeURIComponent(path)}`, { replace: true });
+      navigate(`/login?next=${encodeURIComponent(path + location.search)}`, { replace: true });
       return;
     }
   }
@@ -425,10 +452,16 @@ async function render() {
     }
     setActive();
     bindLinks();
-    window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+    const hash = decodeURIComponent(location.hash.slice(1));
+    if (hash && document.getElementById(hash)) {
+      requestAnimationFrame(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }));
+    } else {
+      window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+    }
   } catch (error) {
     console.error(error);
-    root.innerHTML = `<div class="center-page"><div><h1>화면을 열지 못했습니다</h1><p class="muted">${esc(error.message || '잠시 뒤 다시 시도해 주세요.')}</p><button class="btn" onclick="location.reload()">새로고침</button></div></div>`;
+    root.innerHTML = `<div class="center-page"><div><h1>화면을 열지 못했습니다</h1><p class="muted">${esc(error.message || '잠시 뒤 다시 시도해 주세요.')}</p><button class="btn" data-reload>새로고침</button></div></div>`;
+    root.querySelector('[data-reload]')?.addEventListener('click', () => location.reload());
   }
 }
 
@@ -446,8 +479,24 @@ function bindLinks() {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const url = new URL(link.href, location.origin);
       if (url.origin !== location.origin) return;
+      const samePath = url.pathname.replace(/\/$/, '') === location.pathname.replace(/\/$/, '');
+      // 같은 화면 안의 #섹션 링크는 페이지를 다시 그리지 않고 그 자리로 스크롤한다.
+      if (url.hash && samePath) {
+        event.preventDefault();
+        const target = document.getElementById(decodeURIComponent(url.hash.slice(1)));
+        if (target) {
+          history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          setActive();
+        }
+        return;
+      }
+      if (samePath && !url.search && location.pathname.replace(/\/$/, '') === url.pathname.replace(/\/$/, '')) {
+        event.preventDefault();
+        return;
+      }
       event.preventDefault();
-      navigate(url.pathname + url.search);
+      navigate(url.pathname + url.search + url.hash);
     });
   });
 }
@@ -474,5 +523,15 @@ export const referralCode = captureReferral();
 
 (async function boot() {
   try { state.config = await api('/api/public/config').catch(() => null); } catch {}
+  // 로그인 상태면 첫 화면부터 사용자 메뉴가 나오도록 세션을 먼저 확인한다(비로그인도 200).
+  try {
+    const current = await api('/api/auth/session');
+    if (current?.user) {
+      state.user = current.user;
+      state.limits = current.limits;
+      state.usage = current.usage;
+      state.csrf = current.csrf;
+    }
+  } catch {}
   await render();
 })();

@@ -1,7 +1,7 @@
 import { previewMarkup, wirePreview, KIND_LABEL } from './template-preview.js';
 
 export default async function render(root, ctx) {
-  const { api, esc, fmt, icon, shell, bindShell, navigate, toast, modal, closeModal, confirmDialog } = ctx;
+  const { api, esc, fmt, icon, shell, bindShell, navigate, toast, modal, closeModal, confirmDialog, state } = ctx;
   const e = value => esc(String(value ?? ''));
   const num = value => Number(value ?? 0).toLocaleString('ko-KR');
   const projectPath = id => `/app/projects/${encodeURIComponent(id)}`;
@@ -45,6 +45,8 @@ export default async function render(root, ctx) {
       <div class="app-actions">
         <button class="btn btn-ink btn-sm" data-action="open">열기</button>
         ${publishedAt ? visitLink(url) : ''}
+        <a class="btn btn-quiet btn-sm" href="/api/projects/${encodeURIComponent(project.id)}/export" download
+          aria-label="${label} 내보내기(ZIP)" title="내보내기(ZIP)">${icon('share', 15)} 내보내기</a>
         <button class="icon-btn danger" data-action="delete" aria-label="${label} 삭제" title="앱 삭제">${icon('trash', 16)}</button>
       </div>
     </article>`;
@@ -53,7 +55,11 @@ export default async function render(root, ctx) {
   function draw({ user, usage, limits }) {
     const max = Number(limits.apps);
     const limit = limits.apps == null || !Number.isFinite(max) || max < 0 ? '무제한' : num(max);
-    const create = `<button class="btn btn-primary" data-action="new">${icon('plus', 17)} 새 앱 만들기</button>`;
+    const create = `<div class="row" style="gap:8px;flex-wrap:wrap">
+      <button class="btn" data-action="import">${icon('share', 17)} 가져오기</button>
+      <button class="btn btn-primary" data-action="new">${icon('plus', 17)} 새 앱 만들기</button>
+      <input type="file" accept=".zip,application/zip" data-import-file hidden>
+    </div>`;
     const stats = [
       ['크레딧 잔액', num(user.credits)], ['앱', `${num(usage.projects)} / ${limit}`],
       ['이번 달 생성', num(usage.generations)], ['퍼블리시', num(usage.published)]
@@ -117,7 +123,21 @@ export default async function render(root, ctx) {
     });
   }
 
+  // 랜딩에서 고른 프롬프트·모델을 들고 들어오면 그대로 채워 준다.
+  function takePreset(key) {
+    try { const value = sessionStorage.getItem(key) || ''; sessionStorage.removeItem(key); return value; } catch { return ''; }
+  }
+
+  function modelSelect(choices, selected) {
+    if (!choices.length) return '<select name="model" disabled><option>기본 모델</option></select>';
+    return `<select name="model">${choices.map(choice =>
+      `<option value="${e(choice.id)}"${choice.id === selected ? ' selected' : ''}>${e(choice.label || choice.id)}${choice.credits ? ` · ${choice.credits}크레딧` : ''}</option>`).join('')}</select>`;
+  }
+
   function newApp() {
+    const choices = state.config?.models || [];
+    const presetPrompt = takePreset('mb_prompt');
+    const presetModel = takePreset('mb_model') || state.config?.model || choices[0]?.id || '';
     const samples = [
       ['프로젝트 보드', '팀원이 담당자와 마감일을 지정하고 할 일을 단계별로 옮길 수 있는 프로젝트 보드를 만들어 주세요.'],
       ['예약 관리', '고객이 날짜와 시간을 선택해 예약하고 관리자가 일정을 달력에서 확인하는 앱을 만들어 주세요.'],
@@ -126,11 +146,14 @@ export default async function render(root, ctx) {
     const box = dialog('새 앱 만들기', `<form class="prompt-modal" novalidate>
       <div class="modal-body stack">
         <label class="field">어떤 앱을 만들까요?
-          <textarea name="prompt" rows="5" required minlength="10" placeholder="필요한 화면과 기능을 10자 이상 입력하세요."></textarea>
+          <textarea name="prompt" rows="5" required minlength="10" placeholder="필요한 화면과 기능을 10자 이상 입력하세요.">${e(presetPrompt)}</textarea>
         </label>
         <div class="prompt-samples">${samples.map(([title], i) =>
           `<button type="button" class="prompt-sample" data-sample="${i}">${e(title)}</button>`).join('')}</div>
-        <label class="field">앱 이름 (선택)<input name="name" placeholder="앱 이름을 입력하세요"></label>
+        <div class="row-between gap">
+          <label class="field grow">앱 이름 (선택)<input name="name" placeholder="앱 이름을 입력하세요"></label>
+          <label class="field">모델 ${modelSelect(choices, presetModel)}</label>
+        </div>
         <div class="row-between"><strong>템플릿 (선택)</strong>
           <a class="small" href="/app/templates" data-templates>템플릿 전체 보기</a></div>
         <div class="tpl-picker">${templates.map((t, i) => `<button class="tpl-pick" type="button" data-template="${i}" aria-pressed="false">
@@ -149,6 +172,14 @@ export default async function render(root, ctx) {
     const alert = form.querySelector('[role="alert"]');
     const picks = form.querySelectorAll('[data-template]');
     let templateId = null;
+    const modelBox = form.elements.model;
+    const submitLabel = () => {
+      const picked = choices.find(c => c.id === modelBox?.value);
+      const cost = picked?.credits || 1;
+      submit.textContent = submit.disabled ? submit.textContent : `새 앱 만들기 · ${cost}크레딧`;
+    };
+    modelBox?.addEventListener('change', submitLabel);
+    submitLabel();
     form.querySelector('[data-cancel]').addEventListener('click', () => closeModal());
     form.querySelector('[data-templates]').addEventListener('click', event => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -190,7 +221,8 @@ export default async function render(root, ctx) {
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (submit.disabled) return;
-      const body = { prompt: prompt.value.trim(), name: form.elements.name.value.trim(), templateId };
+      const body = { prompt: prompt.value.trim(), name: form.elements.name.value.trim(), templateId,
+        model: form.elements.model?.value || '' };
       if (body.prompt.length < 10) {
         alert.textContent = '앱 설명을 10자 이상 입력해 주세요.';
         alert.hidden = false;
@@ -221,6 +253,29 @@ export default async function render(root, ctx) {
     prompt.focus();
   }
 
+  function pickImport() {
+    const input = page.querySelector('[data-import-file]');
+    if (!input) return;
+    input.value = '';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      if (file.size > 6 * 1024 * 1024) return toast('ZIP 파일은 6MB 까지 올릴 수 있습니다.', 'error');
+      toast('압축을 풀고 프로젝트를 만드는 중…');
+      try {
+        const form = new FormData();
+        form.append('file', file);
+        const result = await api('/api/projects/import', { method: 'POST', body: form });
+        if (!current()) return;
+        toast(result.buildOk === false ? '가져왔지만 빌드에 문제가 있습니다.' : '프로젝트를 가져왔습니다.');
+        navigate(projectPath(result.project.id));
+      } catch (error) {
+        if (current()) toast(error.message || '가져오지 못했습니다.', 'error');
+      }
+    };
+    input.click();
+  }
+
   async function remove(project, button) {
     button.disabled = true;
     try {
@@ -245,6 +300,7 @@ export default async function render(root, ctx) {
     if (!button || button.disabled) return;
     const action = button.dataset.action;
     if (action === 'new') return newApp();
+    if (action === 'import') return pickImport();
     if (action === 'retry') return load();
     const project = items[button.closest('[data-index]').dataset.index];
     if (action === 'open') navigate(projectPath(project.id));
@@ -253,6 +309,9 @@ export default async function render(root, ctx) {
 
   page.addEventListener('click', onClick);
   await load();
+  // 사이드바의 [새 앱 만들기] 는 /app?new=1 로 들어온다.
+  const hasPreset = (() => { try { return Boolean(sessionStorage.getItem('mb_prompt')); } catch { return false; } })();
+  if ((ctx.query?.get('new') || hasPreset) && current() && !root.querySelector('.modal-back')) newApp();
   return () => {
     active = false;
     page.removeEventListener('click', onClick);

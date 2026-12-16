@@ -53,6 +53,29 @@ def chat_endpoint(url: str) -> str:
     return base
 
 
+def mode_for(url: str, default: str = "responses") -> str:
+    """/chat/completions 로 끝나면 chat, 그 밖(베이스 URL 포함)은 default 를 따른다."""
+    path = (url or "").split("?", 1)[0].rstrip("/").lower()
+    if path.endswith(CHAT_PATH_HINT):
+        return "chat"
+    if path.endswith("/responses"):
+        return "responses"
+    return default if default in ("chat", "responses") else "responses"
+
+
+def responses_endpoint(url: str) -> str:
+    """Responses API 주소로 맞춘다 — `.../v1` 이면 `/responses` 를 붙인다."""
+    base = (url or "").strip().rstrip("/")
+    if not base:
+        return base
+    low = base.split("?", 1)[0].lower()
+    if low.endswith("/responses"):
+        return base
+    if low.endswith("/v1"):
+        return base + "/responses"
+    return base
+
+
 # ── 요청 변환 ────────────────────────────────────────────────────────────
 
 def _text_of_parts(content: Any) -> str:

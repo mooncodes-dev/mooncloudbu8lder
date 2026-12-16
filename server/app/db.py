@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   result_json     TEXT,
   credits_charged INTEGER NOT NULL DEFAULT 0,
   provider        TEXT,
+  model           TEXT,
   usage_json      TEXT,
   created_at      INTEGER NOT NULL,
   started_at      INTEGER,
@@ -275,6 +276,9 @@ def init_db() -> None:
         for name, ddl in (("og_image", "TEXT"), ("description", "TEXT")):
             if name not in cols:
                 conn.execute(f"ALTER TABLE projects ADD COLUMN {name} {ddl}")
+        jcols = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+        if "model" not in jcols:
+            conn.execute("ALTER TABLE jobs ADD COLUMN model TEXT")
         ucols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "plan_renews_at" not in ucols:
             conn.execute("ALTER TABLE users ADD COLUMN plan_renews_at INTEGER")

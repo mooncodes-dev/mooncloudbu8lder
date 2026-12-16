@@ -22,7 +22,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import billing, db, deps, http, llm_chat, tools
-from .config import ROOT, settings
+from .config import ROOT, credit_base, credit_estimate, settings
 from .prompt import SYSTEM, build_prompt
 from ..replay import sample_app
 
@@ -289,7 +289,8 @@ def preview_url(project_id: str, public_key: str) -> str:
 
 # ── job ──────────────────────────────────────────────────────────────────
 
-def create_job(project_id: str, user: dict[str, Any], kind: str, prompt: str, request_ip: str = "") -> dict:
+def create_job(project_id: str, user: dict[str, Any], kind: str, prompt: str, request_ip: str = "",
+               model: str = "") -> dict:
     running = db.q1("SELECT 1 FROM jobs WHERE project_id = ? AND status IN ('queued','running') LIMIT 1",
                     (project_id,))
     if running:
@@ -300,27 +301,77 @@ def create_job(project_id: str, user: dict[str, Any], kind: str, prompt: str, re
     if int(active["n"]) >= int(plan["concurrency"]):
         return {"ok": False, "status": 429, "code": "busy", "message": "동시에 만들 수 있는 앱 수를 넘었습니다.",
                 "hint": "진행 중인 생성이 끝난 뒤 다시 시도해 주세요."}
-    charged, balance = billing.charge_credits(user["id"], 1, "generation", "project", project_id,
-                                              "앱 생성" if kind == "create" else "AI 수정")
+    used_model = (model or "").strip() or settings.model
+    base_cost = 1 if settings.provider == "mock" else credit_base(used_model)
+    charged, balance = billing.charge_credits(user["id"], base_cost, "generation", "project", project_id,
+                                              f"{used_model} · 기본 {base_cost}크레딧"
+                                              + ("" if kind == "create" else " (수정)"))
     if not charged:
         return {"ok": False, "status": 402, "code": "insufficient_credits",
-                "message": "크레딧이 부족합니다.", "required": 1, "balance": balance,
-                "hint": "요금제를 올리거나 크레딧을 충전해 주세요."}
+                "message": f"크레딧이 부족합니다. 이 모델은 기본 {base_cost}크레딧이 필요합니다.",
+                "required": base_cost, "balance": balance,
+                "hint": "다른 모델을 고르거나 크레딧을 충전해 주세요."}
     job_id = db.new_id("job")
     try:
         with db.tx():
             db.insert("jobs", {
                 "id": job_id, "project_id": project_id, "user_id": user["id"], "kind": kind,
                 "status": "queued", "stage": "queued", "detail": STAGE_TEXT["queued"],
-                "credits_charged": 1, "provider": settings.provider, "created_at": db.now_ms(),
+                "credits_charged": base_cost, "provider": settings.provider,
+                "model": (model or "").strip() or None, "created_at": db.now_ms(),
             })
             db.insert("job_prompts", {"job_id": job_id, "prompt": (prompt or "")[:12000]})
             db.audit(user["id"], "job.create", "job", job_id, request_ip, {"kind": kind})
     except Exception:
-        billing.refund_credits(user["id"], 1, "project", project_id, "생성 시작 실패")
+        billing.refund_credits(user["id"], base_cost, "project", project_id, "생성 시작 실패")
         raise
     tasks[job_id] = asyncio.create_task(run_job(job_id))
-    return {"ok": True, "jobId": job_id, "credits": balance}
+    return {"ok": True, "jobId": job_id, "credits": balance, "charged": base_cost}
+
+
+def _slim_usage(usage: dict) -> dict:
+    """usage 에서 토큰 수치만 남긴다(업스트림별 부가 정보 제거)."""
+    if not isinstance(usage, dict):
+        return {}
+    keep = ("input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens",
+            "cached_tokens", "reasoning_tokens")
+    return {k: v for k, v in usage.items() if k in keep and isinstance(v, (int, float))}
+
+
+def settle_tokens(job: dict, meta: dict, files: list[dict], prompt_text: str) -> dict:
+    """완료 시 실제 토큰량으로 초과 크레딧을 정산한다(기본 요금은 시작할 때 이미 차감)."""
+    usage = meta.get("usage") or {}
+    def _tokens(key: str) -> int:
+        try:
+            return int(usage.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+    total = _tokens("total_tokens") or (_tokens("input_tokens") + _tokens("output_tokens")) \
+        or (_tokens("prompt_tokens") + _tokens("completion_tokens"))
+    output_chars = sum(len(f.get("content") or "") for f in files)
+    model = (job.get("model") or "").strip() or settings.model
+    plan_credits = {"model": model, "base": 1, "tokens": total, "estimated": False, "extra": 0, "total": 1}
+    if settings.provider != "mock":
+        plan_credits = credit_estimate(
+            model, prompt_chars=len(prompt_text or ""), output_chars=output_chars, total_tokens=total)
+    base_charged = int(job.get("credits_charged") or 0)
+    extra = 0 if settings.provider == "mock" else max(0, int(plan_credits["extra"]))
+    charged_extra = 0
+    note_extra = ""
+    if extra:
+        ok, _balance = billing.charge_credits(
+            job["user_id"], extra, "generation_tokens", "job", job["id"],
+            f"{model} · 토큰 {plan_credits['tokens']:,}{' 추정' if plan_credits['estimated'] else ''} "
+            f"· 기본 {plan_credits['base']} + 토큰 {extra}")
+        charged_extra = extra if ok else 0
+        if not ok:
+            note_extra = f"잔액 부족으로 {extra}크레딧 미정산"
+            print(f"[generate] 토큰 정산 실패(잔액 부족): job={job['id']} extra={extra}", flush=True)
+    total_charged = base_charged + charged_extra
+    db.update("jobs", job["id"], {"credits_charged": total_charged})
+    job["credits_charged"] = total_charged
+    return {**plan_credits, "baseCharged": base_charged, "extraCharged": charged_extra,
+            "totalCharged": total_charged, "note": note_extra}
 
 
 async def run_job(job_id: str) -> None:
@@ -386,11 +437,10 @@ async def run_job(job_id: str) -> None:
         set_stage("compiling", "esbuild로 빌드하는 중")
         ok, info = await compile_files(project["id"], files, title, project["public_key"])
         repairs = 0
-        while not ok and repairs < 1:
+        while not ok and repairs < 2:
             repairs += 1
             set_stage("fixing", "빌드 오류를 고치는 중")
-            error_lines = [f"- {e.get('file') or ''}:{e.get('line') or ''} {e.get('text')}" for e in
-                           (info.get("errors") or [])[:8]]
+            error_lines = [_error_line(e) for e in (info.get("errors") or [])[:8]]
             fixed = await repair(job, project, files, error_lines, static_errors)
             if not fixed:
                 break
@@ -403,6 +453,7 @@ async def run_job(job_id: str) -> None:
                          "요청을 조금 바꿔 다시 시도해 주세요.", info.get("errors"), files)
             return
         title = title_from_files(files, title)
+        settlement = settle_tokens(job, meta, files, prompt_text)
         with db.tx() as conn:
             db.update("projects", project["id"], {
                 "files_json": json.dumps(files, ensure_ascii=False), "title": title, "status": "ready",
@@ -415,7 +466,7 @@ async def run_job(job_id: str) -> None:
                 "title": title, "files": len(files), "buildUrl": preview_url(project["id"], project["public_key"]),
                 "versionNo": number, "ms": int((time.time() - started) * 1000), "repairs": repairs,
                 "warnings": warnings, "tools": used_tools, "provider": settings.provider,
-                "usage": meta.get("usage") or {},
+                "usage": _slim_usage(meta.get("usage") or {}), "credits": settlement,
             }, ensure_ascii=False)[:12000],
         })
     except asyncio.CancelledError:
@@ -478,14 +529,53 @@ async def produce(job: dict, project: dict, prompt_text: str, base_files: list[d
     return await produce_gateway(job, project, prompt_text, base_files, set_stage)
 
 
+def model_allowed(name: str) -> bool:
+    """UI에서 고를 수 있는 모델인지(설정된 업스트림의 모델 목록 기준)."""
+    name = (name or "").strip()
+    return bool(name) and any(name in up.models for up in settings.upstreams())
+
+
 async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
-                     items: list[dict] | None = None) -> dict:
-    if not settings.gateway_key:
+                     items: list[dict] | None = None, model: str | None = None) -> dict:
+    """설정된 업스트림을 차례로 시도한다 — 1번(xinjianya chat) → 2번(jarvis responses).
+
+    `model` 을 지정하면 그 모델을 먼저 시도하고, 실패하면 기본 체인으로 넘어간다.
+    성공한 응답은 언제나 Responses API 모양(output_text/output[])으로 돌려준다.
+    """
+    chain = [(up, name) for up in settings.upstreams() for name in up.models]
+    preferred = (model or "").strip()
+    if preferred:
+        chain = [pair for pair in chain if pair[1] == preferred] + [pair for pair in chain if pair[1] != preferred]
+    attempts = chain
+    if not attempts:
         raise GenerationError("config", "생성 모델 키가 서버에 설정되지 않았습니다.", 500)
-    if settings.resolved_gateway_mode() == "chat":
-        return await _call_chat_model(prompt_text, tool_defs, items)
+    last_error: GenerationError | None = None
+    for index, (upstream, model) in enumerate(attempts):
+        final = index == len(attempts) - 1
+        try:
+            if upstream.mode == "chat":
+                out = await _post_chat(upstream, model, prompt_text, tool_defs, items)
+            else:
+                out = await _post_responses(upstream, model, prompt_text, tool_defs, items)
+        except GenerationError as exc:
+            last_error = exc
+            print(f"[generate] {upstream.mode} {model} 실패({exc.code}): {exc.message[:160]}", flush=True)
+            if final:
+                raise
+            continue
+        if text_of(out).strip() or function_calls(out):
+            return out
+        print(f"[generate] {upstream.mode} {model} 빈 응답", flush=True)
+        last_error = GenerationError("upstream", "모델이 빈 응답을 보냈습니다.")
+        if final:
+            return out
+    raise last_error or GenerationError("upstream", "모델이 응답하지 않았습니다.")
+
+
+def _responses_body(model: str, prompt_text: str, tool_defs: list[dict] | None,
+                    items: list[dict] | None) -> dict[str, Any]:
     body: dict[str, Any] = {
-        "model": settings.model,
+        "model": model,
         "instructions": SYSTEM,
         "input": items if items is not None else prompt_text,
         "timeout": max(60, int(settings.generation_timeout - 20)),
@@ -494,37 +584,109 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
         body.update({"tools": tool_defs, "tool_choice": "auto", "parallel_tool_calls": False})
     if settings.reasoning_effort:
         body["reasoning"] = {"effort": settings.reasoning_effort}
-    headers = {"Authorization": f"Bearer {settings.gateway_key}", "Content-Type": "application/json"}
+    return body
+
+
+async def _post_responses(upstream, model: str, prompt_text: str, tool_defs: list[dict] | None,
+                          items: list[dict] | None) -> dict:
+    """Responses API 업스트림(`jarvisai.to` 등) — httpx 로 SSE 스트리밍 호출.
+
+    jarvisai.to 는 stream=true 만 받으므로 조각을 합친 뒤 Responses API 모양으로 돌려준다.
+    """
+    body = _responses_body(model, prompt_text, tool_defs, items)
+    body["stream"] = True
+    url = llm_chat.responses_endpoint(upstream.url)
+    headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json",
+               "Accept": "text/event-stream"}
+    parts: list[str] = []
+    calls: dict[str, dict] = {}
+    final: dict = {}
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(settings.generation_timeout, connect=15)) as client:
-            response = await client.post(settings.gateway_url, json=body, headers=headers)
+            async with client.stream("POST", url, json=body, headers=headers) as response:
+                if response.status_code == 429:
+                    raise GenerationError("busy", "지금 생성 요청이 몰려 있습니다. 잠시 뒤 다시 시도해 주세요.", 429)
+                if response.status_code >= 400:
+                    raw = (await response.aread()).decode("utf-8", "replace")
+                    print(f"[generate] responses upstream {response.status_code} ({model}): {raw[:300]}", flush=True)
+                    raise GenerationError("upstream", f"모델이 응답하지 않았습니다({response.status_code}).")
+                event_name = ""
+                async for line in response.aiter_lines():
+                    line = (line or "").strip()
+                    if line.startswith("event:"):
+                        event_name = line[6:].strip()
+                        continue
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if not payload or payload == "[DONE]":
+                        continue
+                    try:
+                        event = json.loads(payload)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    # jarvisai.to 는 event: 줄로 종류를 알려 준다(데이터에 type 이 없는 이벤트도 있다).
+                    kind = event_name or str(event.get("type") or "")
+                    if kind.endswith("output_text.delta") or kind == "text_delta":
+                        delta = event.get("delta")
+                        if isinstance(delta, str):
+                            parts.append(delta)
+                    elif kind.endswith("function_call_arguments.delta"):
+                        item_id = str(event.get("item_id") or event.get("call_id") or "")
+                        if item_id:
+                            calls.setdefault(item_id, {"arguments": ""})["arguments"] += str(event.get("delta") or "")
+                    elif kind.endswith("output_item.added") or kind.endswith("output_item.done"):
+                        item = event.get("item") or {}
+                        if isinstance(item, dict) and item.get("type") == "function_call":
+                            key = str(item.get("call_id") or item.get("id") or "")
+                            slot = calls.setdefault(key, {"arguments": ""})
+                            slot.update({"type": "function_call", "call_id": item.get("call_id") or item.get("id"),
+                                         "name": item.get("name") or slot.get("name") or ""})
+                            if isinstance(item.get("arguments"), str) and item["arguments"]:
+                                slot["arguments"] = item["arguments"]
+                    elif kind == "response.completed":
+                        final = event.get("response") or {}
+                        break
+                    elif kind in ("response.failed", "response.error", "error"):
+                        detail = event.get("response") or event.get("error") or {}
+                        message = ""
+                        if isinstance(detail, dict):
+                            message = str((detail.get("error") or {}).get("message") or detail.get("message") or "")
+                        raise GenerationError("upstream", f"모델이 응답을 끝내지 못했습니다. {message}"[:200])
+    except GenerationError:
+        raise
     except httpx.TimeoutException as exc:
         raise GenerationError("upstream_timeout", "모델 응답이 제한 시간을 넘겼습니다.") from exc
     except httpx.RequestError as exc:
         raise GenerationError("upstream", f"모델 서버에 연결하지 못했습니다: {exc}") from exc
-    if response.status_code == 429:
-        raise GenerationError("busy", "지금 생성 요청이 몰려 있습니다. 잠시 뒤 다시 시도해 주세요.", 429)
-    if response.status_code >= 400:
-        print(f"[generate] upstream {response.status_code}: {response.text[:300]}", flush=True)
-        raise GenerationError("upstream", f"모델이 응답하지 않았습니다({response.status_code}).")
-    try:
-        data = response.json()
-    except ValueError as exc:
-        raise GenerationError("upstream", "모델 응답을 해석하지 못했습니다.") from exc
-    return data if isinstance(data, dict) else {}
+
+    if isinstance(final, dict) and (final.get("output") or final.get("output_text")):
+        return final
+    out: dict = {"output_text": "".join(parts)}
+    if calls:
+        out["output"] = [{"type": "function_call", "call_id": call.get("call_id") or key,
+                          "name": call.get("name") or "", "arguments": call.get("arguments") or "{}"}
+                         for key, call in calls.items()]
+    return out
 
 
-async def _call_chat_model(prompt_text: str, tool_defs: list[dict] | None,
-                           items: list[dict] | None) -> dict:
-    """Chat Completions 업스트림(`new.xinjianya.top` 등) 호출 — curl_cffi 로 Cloudflare 통과.
+async def _post_chat(upstream, model: str, prompt_text: str, tool_defs: list[dict] | None,
+                     items: list[dict] | None) -> dict:
+    """Chat Completions 업스트림(`new.xinjianya.top` 등) — curl_cffi 로 Cloudflare 통과.
 
     경로는 항상 `/v1/chat/completions` 하나만 쓴다(업스트림 운영자 공지: 다른 경로 호출은 IP 차단).
     """
-    url = llm_chat.chat_endpoint(settings.gateway_url)
+    url = llm_chat.chat_endpoint(upstream.url)
+    body = llm_chat.build_chat_body(
+        model=model, instructions=SYSTEM,
+        input_value=items if items is not None else prompt_text,
+        tool_defs=tool_defs, max_tokens=settings.gateway_max_tokens)
 
-    async def _post(payload: dict) -> tuple[int, str]:
+    async def _send(payload: dict) -> tuple[int, str]:
         try:
-            return await llm_chat.post_chat(url, payload, api_key=settings.gateway_key,
+            return await llm_chat.post_chat(url, payload, api_key=upstream.key,
                                             timeout=settings.generation_timeout)
         except Exception as exc:  # noqa: BLE001 - curl_cffi·httpx 예외를 한 곳에서 매핑
             name = type(exc).__name__.lower()
@@ -532,33 +694,21 @@ async def _call_chat_model(prompt_text: str, tool_defs: list[dict] | None,
                 raise GenerationError("upstream_timeout", "모델 응답이 제한 시간을 넘겼습니다.") from exc
             raise GenerationError("upstream", f"모델 서버에 연결하지 못했습니다: {exc}") from exc
 
-    last_status, last_text = 0, ""
-    chain = settings.model_chain() or [settings.model]
-    for index, model in enumerate(chain):
-        body = llm_chat.build_chat_body(
-            model=model, instructions=SYSTEM,
-            input_value=items if items is not None else prompt_text,
-            tool_defs=tool_defs, max_tokens=settings.gateway_max_tokens)
-        status, text = await _post(body)
-        if status == 400 and body.get("tools"):
-            # 도구(tools)를 모르는 모델·게이트웨이 — 도구 없이 한 번만 다시 시도한다.
-            print(f"[generate] chat 400 with tools ({model}), retrying without: {text[:200]}", flush=True)
-            status, text = await _post(llm_chat.strip_tools(body))
-        if status < 400:
-            try:
-                data = json.loads(text)
-            except ValueError as exc:
-                raise GenerationError("upstream", "모델 응답을 해석하지 못했습니다.") from exc
-            out = llm_chat.chat_to_responses(data if isinstance(data, dict) else {})
-            if text_of(out).strip() or function_calls(out) or index == len(chain) - 1:
-                return out
-            last_status, last_text = status, "empty response"
-        else:
-            last_status, last_text = status, text
-        print(f"[generate] chat upstream {status} ({model}): {text[:300]}", flush=True)
-    if last_status == 429:
+    status, text = await _send(body)
+    if status == 400 and body.get("tools"):
+        # 도구(tools)를 모르는 모델·게이트웨이 — 도구 없이 한 번만 다시 시도한다.
+        print(f"[generate] chat 400 with tools ({model}), retrying without: {text[:200]}", flush=True)
+        status, text = await _send(llm_chat.strip_tools(body))
+    if status == 429:
         raise GenerationError("busy", "지금 생성 요청이 몰려 있습니다. 잠시 뒤 다시 시도해 주세요.", 429)
-    raise GenerationError("upstream", f"모델이 응답하지 않았습니다({last_status}). {last_text[:120]}")
+    if status >= 400:
+        print(f"[generate] chat upstream {status} ({model}): {text[:300]}", flush=True)
+        raise GenerationError("upstream", f"모델이 응답하지 않았습니다({status}).")
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise GenerationError("upstream", "모델 응답을 해석하지 못했습니다.") from exc
+    return llm_chat.chat_to_responses(data if isinstance(data, dict) else {})
 
 
 def text_of(payload: dict) -> str:
@@ -588,7 +738,8 @@ async def produce_gateway(job: dict, project: dict, prompt_text: str, base_files
     names = ("lookup_docs", "web_fetch", "calc") if job["kind"] == "create" else (
         "lookup_docs", "web_fetch", "calc", "app_db_schema")
     defs = tools.tool_defs(list(names))
-    payload = await call_model(prompt_text, tool_defs=defs)
+    model = (job.get("model") or "").strip() or None
+    payload = await call_model(prompt_text, tool_defs=defs, model=model)
     calls = function_calls(payload)
     if calls and "<file path=" not in text_of(payload):
         set_stage("tools", "도구로 자료를 확인하는 중")
@@ -611,9 +762,9 @@ async def produce_gateway(job: dict, project: dict, prompt_text: str, base_files
                       {"type": "function_call_output", "call_id": call_id,
                        "output": json.dumps(result, ensure_ascii=False)[:6000]}]
         set_stage("thinking", "도구 결과를 반영해 코드를 작성하는 중")
-        payload = await call_model(prompt_text, tool_defs=defs, items=items)
+        payload = await call_model(prompt_text, tool_defs=defs, items=items, model=model)
         if not text_of(payload).strip() and function_calls(payload):
-            payload = await call_model(prompt_text)
+            payload = await call_model(prompt_text, model=model)
 
     set_stage("parsing", "코드를 파일로 정리하는 중")
     raw = text_of(payload)
@@ -624,10 +775,20 @@ async def produce_gateway(job: dict, project: dict, prompt_text: str, base_files
     return files, {"title": title, "usage": payload.get("usage") or {}}, used, []
 
 
-async def repair(job: dict, project: dict, files: list[dict], errors: list[str],
-                 static_errors: list[str]) -> list[dict]:
+def _error_line(item: Any) -> str:
+    """컴파일 오류 항목(dict 또는 str)을 프롬프트용 한 줄로 만든다."""
+    if isinstance(item, dict):
+        where = f"{item.get('file') or ''}:{item.get('line') or ''}".strip(":")
+        text = item.get("text") or item.get("message") or ""
+        return f"- {where} {text}".strip()
+    return str(item)
+
+
+async def repair(job: dict, project: dict, files: list[dict], errors: list, static_errors: list) -> list[dict]:
     if settings.provider == "mock":
         return []
+    errors = [_error_line(e) for e in (errors or [])]
+    static_errors = [_error_line(e) for e in (static_errors or [])]
     try:
         body = ("[컴파일 오류]\n" + "\n".join(errors) +
                 ("\n\n[정적 검사 문제]\n" + "\n".join(static_errors) if static_errors else "") +
@@ -636,7 +797,7 @@ async def repair(job: dict, project: dict, files: list[dict], errors: list[str],
                 "\n\n".join(f'<file path="{f["path"]}">\n{f["content"][:24000]}\n</file>'
                            for f in files if f["path"] != "src/lib/db.ts") +
                 "\n\n수정한 파일만 <file> 블록으로 출력하고 설명은 쓰지 마세요.")
-        payload = await call_model(body)
+        payload = await call_model(body, model=(job.get("model") or "").strip() or None)
         changed, deletes = parse_output(text_of(payload))
         return merge_files(files, changed, deletes) if changed else []
     except GenerationError:

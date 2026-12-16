@@ -154,6 +154,20 @@ def logout(request: Request):
     return response
 
 
+@router.get("/session")
+def session(request: Request):
+    """현재 세션 상태 — 비로그인이어도 200 으로 답한다(첫 화면 부트스트랩용)."""
+    user = deps.optional_user(request)
+    if not user:
+        return JSONResponse({"user": None}, headers={"Cache-Control": "no-store"})
+    csrf = request.cookies.get(deps.CSRF_COOKIE) or security.new_csrf()
+    response = JSONResponse({"user": deps.user_public(user), "limits": deps.limits_for(user),
+                             "usage": deps.usage_for(user), "csrf": csrf}, headers={"Cache-Control": "no-store"})
+    if not request.cookies.get(deps.CSRF_COOKIE):
+        _cookie(response, deps.CSRF_COOKIE, csrf)
+    return response
+
+
 @router.get("/me")
 def me(request: Request):
     user = deps.require_user(request)

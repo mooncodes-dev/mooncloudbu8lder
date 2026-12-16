@@ -1,5 +1,5 @@
 export default async function render(root, ctx) {
-  const { params, api, esc, toast, navigate, confirmDialog } = ctx;
+  const { params, api, esc, toast, navigate, confirmDialog, shell: appShell, bindShell } = ctx;
   const base = `/api/projects/${encodeURIComponent(params.id ?? params.projectId)}`;
   const h = value => esc(String(value ?? '')).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const post = (path, body) => api(path, { method: 'POST', body });
@@ -44,7 +44,7 @@ export default async function render(root, ctx) {
     versions = [...(payload.versions || [])].sort((a, b) => b.versionNo - a.versionNo);
   }
   assign(data);
-  root.innerHTML = `<div class="editor" style="min-width:0;overflow:hidden">
+  root.innerHTML = appShell(params.id ? `/app/projects/${params.id}` : '/app', `<div class="editor" style="min-width:0;overflow:hidden">
     <aside class="chat" style="min-height:0;min-width:0">
       <div class="chat-head">
         <a class="icon-btn" aria-label="프로젝트 목록으로" title="프로젝트 목록으로" href="/app">${glyph('M20 12H4m7-7-7 7 7 7')}</a>
@@ -58,7 +58,7 @@ export default async function render(root, ctx) {
           <textarea class="grow" style="min-width:0;resize:vertical" rows="3" aria-label="만들거나 수정할 내용" placeholder="어떤 앱을 만들어 볼까요?"></textarea>
           <button class="btn btn-primary" type="submit" aria-label="보내기" title="보내기" disabled>${glyph('M22 2 2 10l8 4 4 8 8-20ZM10 14 22 2')}</button>
         </div>
-        <div class="chat-meta"><span>1크레딧 사용</span><span>엔터로 전송 · 시프트+엔터로 줄바꿈</span></div>
+        <div class="chat-meta"><span data-credit-hint>기본 1크레딧 + 토큰 초과분</span><span>엔터로 전송 · 시프트+엔터로 줄바꿈</span></div>
       </form>
     </aside>
     <main class="editor-main" style="min-width:0;min-height:0">
@@ -70,16 +70,21 @@ export default async function render(root, ctx) {
           ${control('mobile', '모바일 보기', 'M6 2h12v20H6zM11 19h2')}
           ${control('reload', '미리보기 새로고침', 'M20 11a8 8 0 1 0-2 6M20 4v7h-7')}
           <a class="icon-btn" data-open target="_blank" rel="noopener noreferrer" title="새 창에서 열기" aria-label="새 창에서 열기">${glyph('M14 3h7v7m0-7L10 14M10 5H4v15h15v-6')}</a>
+          <a class="btn btn-quiet btn-sm" data-act="export" download
+            aria-label="내보내기(ZIP)" title="소스 ZIP 내려받기">${glyph('M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M12 3v12M8 7l4-4 4 4')} 내보내기</a>
           <button class="btn btn-primary btn-sm" data-act="publish">퍼블리시</button>
         </div>
       </div>
       <div class="editor-body" style="min-width:0;min-height:0"><div class="preview-shell"></div><div data-pane style="min-width:0;max-width:100%"></div></div>
     </main>
-  </div>`;
+  </div>`, { full: true });
+  const unbindShell = bindShell(root);
   const host = root.firstElementChild;
   const $ = selector => host.querySelector(selector);
   const log = $('.chat-log'), form = $('.chat-input'), input = $('textarea'), submit = $('button[type="submit"]');
   const pane = $('[data-pane]'), shell = $('.preview-shell');
+  const creditHint = $('[data-credit-hint]');
+  if (creditHint) creditHint.textContent = '기본 1크레딧 + 토큰 초과분';
   const current = v => Number(v.versionNo) === Number(project.currentVersion);
   const completion = v => `v${v.versionNo} 생성 완료 · ${v.note || v.title || '앱을 만들었습니다.'}${time(v.createdAt) ? ' · ' + time(v.createdAt) : ''}`;
   function message(role, text) {
@@ -111,6 +116,8 @@ export default async function render(root, ctx) {
     host.querySelectorAll('[data-act="publish"],[data-act="restore"],[data-act="delete"]').forEach(b => b.disabled = busy || changing);
     const open = $('[data-open]'), link = url(project.previewUrl);
     if (link) open.href = link; else open.removeAttribute('href');
+    const exportLink = $('[data-act="export"]');
+    if (exportLink) exportLink.href = `${base}/export`;
     open.setAttribute('aria-disabled', String(!link));
   }
   function preview() {
@@ -438,7 +445,7 @@ export default async function render(root, ctx) {
         const result = await post(`${task.path}/cancel`);
         if (job === task) { if (result?.status) task.update(result); task.poll(); }
       } catch (err) { if (job === task) { b.disabled = false; toast(err.message || '취소하지 못했습니다.', 'error'); } }
-    } else if (!b.closest('form')) change(action, b);
+    } else if (!b.closest('form') && b.tagName !== 'A') change(action, b);
   });
   preview();
   showTab('preview');
@@ -451,6 +458,7 @@ export default async function render(root, ctx) {
     dbRequest++;
     stop();
     dialog?.remove();
+    unbindShell?.();
     host.remove();
   };
 }

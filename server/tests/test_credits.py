@@ -122,3 +122,56 @@ def test_plan_expiry_returns_to_free_limits(new_user):
     fresh = db.q1("SELECT * FROM users WHERE id = ?", (user.user["id"],))
     assert deps.effective_plan(fresh) == "free"
     assert deps.limits_for(fresh)["apps"] == 2
+
+
+def test_model_credit_tiers():
+    from server.app.config import credit_base, credit_estimate, credit_token_extra
+
+    assert credit_base("gemini-3.5-flash") == 1
+    assert credit_base("gemini-3.1-pro") == 2
+    assert credit_base("gemini-3.1-pro-enhanced") == 3
+    assert credit_base("gpt-6-astra") == 3
+    # 4,000토큰까지 포함, 4,000토큰마다 +1
+    assert [credit_token_extra(n) for n in (0, 3_999, 4_000, 4_001, 8_000, 8_001)] == [0, 0, 0, 1, 1, 2]
+    plan = credit_estimate("gemini-3.1-pro", total_tokens=9_000)
+    assert (plan["base"], plan["extra"], plan["total"]) == (2, 2, 4)
+    guessed = credit_estimate("gemini-3.5-flash", prompt_chars=0, output_chars=0)
+    assert guessed["estimated"] is True and guessed["total"] == 1
+
+
+def test_settle_tokens_charges_overage(new_user, monkeypatch):
+    from server.app import billing, db, generation
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "provider", "gateway")
+    user = new_user(credits=8)
+    uid = user.user["id"]
+    billing.charge_credits(uid, 3, "generation", "project", "prj_x", "gpt-6-astra · 기본 3크레딧")
+    db.insert("jobs", {"id": "job_settle", "project_id": "prj_x", "user_id": uid, "kind": "create",
+                       "status": "running", "stage": "compiling", "credits_charged": 3,
+                       "provider": "gateway", "model": "gpt-6-astra", "created_at": db.now_ms()})
+    job = db.q1("SELECT * FROM jobs WHERE id = ?", ("job_settle",))
+    result = generation.settle_tokens(job, {"usage": {"total_tokens": 9_000}},
+                                      [{"path": "src/App.tsx", "content": "x" * 500}], "프롬프트")
+    assert result["base"] == 3 and result["extra"] == 2 and result["total"] == 5
+    assert result["totalCharged"] == 5
+    assert db.q1("SELECT credits FROM users WHERE id = ?", (uid,))["credits"] == 3
+    rows = db.q("SELECT * FROM credit_ledger WHERE user_id = ? AND kind = 'generation_tokens'", (uid,))
+    assert len(rows) == 1 and "gpt-6-astra" in rows[0]["note"] and "토큰" in rows[0]["note"]
+    assert db.q1("SELECT credits_charged FROM jobs WHERE id = ?", ("job_settle",))["credits_charged"] == 5
+
+
+def test_settle_tokens_no_extra_for_small_usage(new_user, monkeypatch):
+    from server.app import db, generation
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "provider", "gateway")
+    user = new_user(credits=5)
+    uid = user.user["id"]
+    db.insert("jobs", {"id": "job_small", "project_id": "prj_x", "user_id": uid, "kind": "create",
+                       "status": "running", "stage": "compiling", "credits_charged": 1,
+                       "provider": "gateway", "model": "gemini-3.5-flash", "created_at": db.now_ms()})
+    job = db.q1("SELECT * FROM jobs WHERE id = ?", ("job_small",))
+    result = generation.settle_tokens(job, {"usage": {"total_tokens": 1_200}}, [], "p")
+    assert result["extra"] == 0 and result["totalCharged"] == 1
+    assert db.q("SELECT * FROM credit_ledger WHERE user_id = ? AND kind = 'generation_tokens'", (uid,)) == []

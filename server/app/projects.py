@@ -249,6 +249,11 @@ async def create_project(request: Request):
         return http.error(422, "invalid_template", "템플릿을 찾을 수 없습니다.")
     if limit := _app_limit_problem(user):
         return http.error(403, "plan_limit", limit, hint="요금제를 올리면 더 만들 수 있습니다.")
+    from . import generation as _generation
+
+    model = str(body.get("model") or "").strip()
+    if model and not _generation.model_allowed(model):
+        return http.error(422, "invalid_model", "지원하지 않는 모델입니다.")
     name = str(body.get("name") or "").strip()[:60] or (template or {}).get("title") or prompt[:24]
     now, pid = db.now_ms(), db.new_id("prj")
     with db.tx():
@@ -264,7 +269,7 @@ async def create_project(request: Request):
     from . import generation
 
     result = generation.create_job(project_id=pid, user=user, kind="create", prompt=prompt,
-                                   request_ip=http.client_ip(request))
+                                   request_ip=http.client_ip(request), model=model)
     if not result.get("ok"):
         db.update("projects", pid, {"status": "error", "deleted_at": db.now_ms()})
         return http.error(result.get("status", 402), result.get("code", "insufficient_credits"),
@@ -361,8 +366,11 @@ async def generate(project_id: str, request: Request):
         return http.error(422, "invalid_prompt", "요청이 너무 깁니다(최대 12,000자).")
     from . import generation
 
+    model = str((body or {}).get("model") or "").strip() if isinstance(body, dict) else ""
+    if model and not generation.model_allowed(model):
+        return http.error(422, "invalid_model", "지원하지 않는 모델입니다.")
     result = generation.create_job(project_id=project_id, user=user, kind="edit", prompt=prompt,
-                                   request_ip=http.client_ip(request))
+                                   request_ip=http.client_ip(request), model=model)
     if not result.get("ok"):
         return http.error(result.get("status", 402), result.get("code", "insufficient_credits"),
                           result.get("message", "생성을 시작할 수 없습니다."), hint=result.get("hint"),
@@ -550,3 +558,156 @@ def unpublish(project_id: str, request: Request):
                                            "public_key": secrets.token_hex(16), "updated_at": db.now_ms()})
         db.audit(user["id"], "project.unpublish", "project", project_id, http.client_ip(request))
     return {"ok": True, "id": project_id}
+
+
+# ── 내보내기 / 가져오기(ZIP) ─────────────────────────────────────────────
+
+EXPORT_MAX_BYTES = 8 * 1024 * 1024        # 압축 해제 총량 상한
+IMPORT_MAX_UPLOAD = 6 * 1024 * 1024       # 업로드 zip 크기 상한
+IMPORT_MAX_FILES = 80
+ALLOWED_EXT = {
+    ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".scss", ".json", ".html", ".htm",
+    ".txt", ".md", ".svg", ".sql", ".yml", ".yaml", ".env.example",
+}
+
+
+def _safe_rel_path(name: str) -> str | None:
+    """zip 안의 경로를 안전한 상대경로로 정규화한다. 위험하면 None."""
+    raw = (name or "").replace("\\", "/").strip()
+    if not raw or raw.startswith("/") or ":" in raw.split("/")[0]:
+        return None
+    parts = [p for p in raw.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        return None
+    joined = "/".join(parts)
+    if any(ord(ch) < 32 for ch in joined) or len(joined) > 200:
+        return None
+    return joined
+
+
+def _zip_name(row: dict[str, Any]) -> str:
+    base = re.sub(r"[^\w가-힣._-]+", "-", (row.get("name") or "app")).strip("-") or "app"
+    return f"{base[:40]}.zip"
+
+
+def _zip_headers(row: dict[str, Any]) -> dict[str, str]:
+    """한글 파일명은 latin-1 헤더에 못 들어가므로 RFC 5987(filename*)로 보낸다."""
+    name = _zip_name(row)
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or "app.zip"
+    return {"Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"}
+
+
+@router.get("/{project_id}/export")
+def export_project(project_id: str, request: Request):
+    """프로젝트의 소스 파일 전체를 ZIP 으로 내려준다."""
+    import io
+    import zipfile
+
+    user = deps.require_user(request)
+    row = owned_project(project_id, user)
+    if not row:
+        return http.error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
+    files = _read_files(row)
+    if not files:
+        return http.error(422, "no_files", "내보낼 소스 파일이 없습니다.")
+    buffer = io.BytesIO()
+    total = 0
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for item in files:
+            path = _safe_rel_path(item.get("path") or "")
+            content = item.get("content")
+            if not path or not isinstance(content, str):
+                continue
+            data = content.encode("utf-8")
+            total += len(data)
+            if total > EXPORT_MAX_BYTES:
+                return http.error(422, "too_large", "내보낼 파일이 너무 큽니다.")
+            zf.writestr(path, data)
+        zf.writestr("README.txt",
+                    f"{row.get('title') or row['name']}\nMoon Builder Cloud 내보내기\n"
+                    f"파일 {len(files)}개\n\n다시 올리려면 이 ZIP 파일을 그대로 가져오기 하세요.\n")
+    body = buffer.getvalue()
+    db.audit(user["id"], "project.export", "project", project_id, http.client_ip(request),
+             {"files": len(files), "bytes": len(body)})
+    from fastapi.responses import Response
+
+    headers = {"Content-Length": str(len(body)), "Cache-Control": "no-store", **_zip_headers(row)}
+    return Response(content=body, media_type="application/zip", headers=headers)
+
+
+@router.post("/import", status_code=201)
+async def import_project(request: Request):
+    """ZIP 을 올려 새 프로젝트로 만든다 — 바로 미리보기·AI 수정으로 이어서 쓴다."""
+    import io
+    import zipfile
+
+    user = deps.require_user(request)
+    if problem := _csrf(request, user):
+        return problem
+    if limit := _app_limit_problem(user):
+        return http.error(403, "plan_limit", limit, hint="요금제를 올리면 더 만들 수 있습니다.")
+    form = await request.form()
+    upload = form.get("file")
+    if upload is None or not hasattr(upload, "read"):
+        return http.error(422, "no_file", "ZIP 파일을 올려 주세요.")
+    data = await upload.read()
+    if not data:
+        return http.error(422, "empty_file", "빈 파일입니다.")
+    if len(data) > IMPORT_MAX_UPLOAD:
+        return http.error(413, "too_large", "ZIP 파일은 6MB 까지 올릴 수 있습니다.")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return http.error(422, "bad_zip", "ZIP 파일을 읽지 못했습니다.")
+    files: list[dict[str, Any]] = []
+    total = 0
+    for info in archive.infolist():
+        if info.is_dir():
+            continue
+        path = _safe_rel_path(info.filename)
+        if not path:
+            continue
+        ext = "." + path.rsplit(".", 1)[-1].lower() if "." in path.rsplit("/", 1)[-1] else ""
+        if ext not in ALLOWED_EXT and not path.lower().endswith(".env.example"):
+            continue
+        if info.file_size > 400_000:
+            continue
+        total += info.file_size
+        if total > EXPORT_MAX_BYTES or len(files) >= IMPORT_MAX_FILES:
+            return http.error(413, "too_large", "가져올 파일이 너무 많거나 큽니다.")
+        try:
+            text = archive.read(info).decode("utf-8")
+        except (UnicodeDecodeError, RuntimeError):
+            continue
+        files.append({"path": path, "content": text})
+    if not files:
+        return http.error(422, "no_sources", "압축 파일에서 React/TSX/JS/CSS 같은 소스 파일을 찾지 못했습니다.")
+    from . import generation
+
+    files, _dropped = generation.clean_files(files)
+    if not files:
+        return http.error(422, "no_sources", "쓸 수 있는 소스 파일이 없습니다.")
+    files = generation.ensure_required_files(files)
+    name = str(form.get("name") or "").strip()[:60] or (upload.filename or "가져온 앱").rsplit("/", 1)[-1]
+    if name.lower().endswith(".zip"):
+        name = name[:-4]
+    name = name[:60] or "가져온 앱"
+    now, pid = db.now_ms(), db.new_id("prj")
+    with db.tx():
+        db.insert("projects", {
+            "id": pid, "user_id": user["id"], "name": name, "title": name, "description": "",
+            "template_id": None, "files_json": json.dumps(files, ensure_ascii=False), "status": "building",
+            "current_version": 0, "slug": None, "public_key": secrets.token_hex(16),
+            "created_at": now, "updated_at": now,
+        })
+        db.audit(user["id"], "project.import", "project", pid, http.client_ip(request), {"files": len(files)})
+    row = db.q1("SELECT * FROM projects WHERE id = ?", (pid,))
+    title = generation.title_from_files(files, name)
+    ok, info = await generation.compile_files(pid, files, title, row["public_key"])
+    with db.tx() as conn:
+        db.update("projects", pid, {"title": title, "status": "ready", "updated_at": db.now_ms()})
+        _next_version(conn, pid, files, title, "", "가져오기", ok)
+    row = db.q1("SELECT * FROM projects WHERE id = ?", (pid,))
+    return {"project": project_view(row), "files": len(files), "buildOk": ok,
+            "errors": [] if ok else (info.get("errors") or [])[:3],
+            "previewUrl": generation.preview_url(pid, row["public_key"])}

@@ -11,6 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]  # projects/moon-builder-cloud
 
+from .llm_chat import is_chat_url, mode_for
+
 
 def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
@@ -66,8 +68,73 @@ PLANS: dict[str, dict] = {
         "tagline": "여러 앱을 동시에 만드는 팀",
     },
 }
+# ── 크레딧 차감 ────────────────────────────────────────────────────────────
+# 기본 요금은 모델 등급별, 초과분은 실제 토큰량으로 정산한다.
+MODEL_BASE_CREDITS = {
+    "gemini-3.5-flash": 1,
+    "gemini-3.1-pro": 2,
+    "gemini-3.1-pro-enhanced": 3,
+    "gpt-6-astra": 3,
+    "gpt-6.1-sol": 3,
+    "gpt-6.3-astra": 3,
+}
+CREDIT_DEFAULT_BASE = 2          # 목록에 없는 모델
+CREDIT_TOKEN_FREE = 4_000        # 이 토큰까지는 기본 요금에 포함
+CREDIT_TOKEN_STEP = 4_000        # 이 단위마다 +1 크레딧
+
+
+def credit_base(model: str) -> int:
+    """모델 등급별 기본 크레딧(flash 1 / pro 2 / enhanced·astra 3)."""
+    name = (model or "").strip().lower()
+    if name in MODEL_BASE_CREDITS:
+        return MODEL_BASE_CREDITS[name]
+    if any(word in name for word in ("flash", "fast", "mini", "lite")):
+        return 1
+    if "-pro" in name or "pro-" in name:
+        return 3 if "enhanced" in name or "ultra" in name else 2
+    if "astra" in name or "sol" in name:
+        return 3
+    return CREDIT_DEFAULT_BASE
+
+
+def credit_token_extra(total_tokens: int) -> int:
+    """4,000토큰까지 포함, 초과 4,000토큰마다 1크레딧. 최대 12크레딧."""
+    try:
+        total = int(total_tokens or 0)
+    except (TypeError, ValueError):
+        total = 0
+    if total <= CREDIT_TOKEN_FREE:
+        return 0
+    extra = -(-(total - CREDIT_TOKEN_FREE) // CREDIT_TOKEN_STEP)  # ceil
+    return max(0, min(12, extra))
+
+
+def credit_estimate(model: str, *, prompt_chars: int = 0, output_chars: int = 0,
+                    total_tokens: int = 0, multiplier: int = 1) -> dict:
+    """토큰 사용량을 크레딧으로 환산한다(usage 없으면 글자수로 추정)."""
+    tokens = int(total_tokens or 0)
+    estimated = False
+    if tokens <= 0:
+        # 한글 위주 텍스트는 대략 2.5자/토큰. 프롬프트·출력 양쪽을 합산한다.
+        tokens = int(max(0, prompt_chars) / 2.5 + max(0, output_chars) / 2.5)
+        estimated = True
+    base = credit_base(model) * max(1, int(multiplier))
+    extra = credit_token_extra(tokens)
+    return {"model": model, "base": base, "tokens": tokens, "estimated": estimated,
+            "extra": extra, "total": base + extra}
+
+
 PLAN_ORDER = ("free", "pro", "studio")
 PAID_PLANS = ("pro", "studio")
+# UI 모델 선택기에 보여 줄 이름 — 없는 모델은 id 그대로 노출한다.
+MODEL_LABELS = {
+    "gemini-3.1-pro-enhanced": "Gemini 3.1 Pro Enhanced",
+    "gemini-3.1-pro": "Gemini 3.1 Pro",
+    "gemini-3.5-flash": "Gemini 3.5 Flash",
+    "gpt-6-astra": "GPT-6 Astra",
+    "gpt-6.1-sol": "GPT-6.1 Sol",
+    "gpt-6.3-astra": "GPT-6.3 Astra",
+}
 # 파트너(추천) 프로그램 — 1단계 직접 추천만 인정한다.
 PARTNER_RATE_DEFAULT = 25
 PARTNER_RATE_MIN = 20
@@ -80,6 +147,15 @@ RESERVED_SLUGS = {
     "blog", "docs", "help", "support", "status", "www", "mail", "cdn", "builder",
     "partner", "referral", "ref",
 }
+
+
+@dataclass(frozen=True)
+class Upstream:
+    """LLM 업스트림 하나 — URL·키·모양(responses|chat)·시도할 모델 순서."""
+    url: str
+    key: str
+    mode: str
+    models: tuple[str, ...]
 
 
 @dataclass
@@ -105,6 +181,11 @@ class Settings:
     gateway_max_tokens: int = 0
     model: str = "gpt-6.3-astra"
     model_fallbacks: tuple[str, ...] = ()
+    # 두 번째 업스트림(jarvisai.to 등, Responses API) — 비워 두면 쓰지 않는다.
+    upstream2_url: str = ""
+    upstream2_key: str = ""
+    upstream2_models: tuple[str, ...] = ()
+    upstream2_mode: str = ""
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     max_concurrency: int = 2
@@ -154,6 +235,11 @@ class Settings:
             gateway_mode=_env("MB_GATEWAY_MODE", "").lower(),
             gateway_max_tokens=_int("MB_GATEWAY_MAX_TOKENS", 0),
             model_fallbacks=tuple(x.strip() for x in _env("MB_MODEL_FALLBACKS").split(",") if x.strip()),
+            upstream2_url=_env("MB_UPSTREAM2_URL") or _env("JARVIS_BASE_URL"),
+            upstream2_key=_env("MB_UPSTREAM2_KEY") or _env("JARVIS_API_KEY"),
+            upstream2_models=tuple(x.strip() for x in _env("MB_UPSTREAM2_MODELS").split(",") if x.strip())
+            or (("gpt-6-astra", "gpt-6.1-sol") if (_env("MB_UPSTREAM2_URL") or _env("JARVIS_BASE_URL")) else ()),
+            upstream2_mode=_env("MB_UPSTREAM2_MODE", "").lower(),
             model=_env("MB_MODEL", "gpt-6.3-astra"),
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
@@ -189,17 +275,45 @@ class Settings:
                 out.append(name)
         return out
 
+    def upstreams(self) -> list["Upstream"]:
+        """호출 순서대로 업스트림 목록 — 1번(xinjianya chat) → 2번(jarvis responses).
+
+        비밀값은 환경변수(Render)에서만 읽는다. 코드에 하드코딩하지 않는다.
+        """
+        out: list[Upstream] = []
+        if self.gateway_key and self.gateway_url:
+            out.append(Upstream(url=self.gateway_url, key=self.gateway_key,
+                                mode=self.resolved_gateway_mode(),
+                                models=tuple(self.model_chain() or [self.model])))
+        if self.upstream2_key and self.upstream2_url:
+            # 두 번째 업스트림은 대개 /v1/responses 전용(jarvisai.to) — 베이스 URL이면 responses 로 본다.
+            mode = self.upstream2_mode if self.upstream2_mode in ("chat", "responses") else (
+                mode_for(self.upstream2_url, "responses"))
+            models = self.upstream2_models or (self.model,)
+            out.append(Upstream(url=self.upstream2_url, key=self.upstream2_key, mode=mode,
+                                models=tuple(models)))
+        return out
+
     def resolved_gateway_mode(self) -> str:
         """업스트림 API 모양 — MB_GATEWAY_MODE 가 없으면 URL 로 판별한다."""
         mode = (self.gateway_mode or "").strip().lower()
         if mode in ("chat", "responses"):
             return mode
-        from .llm_chat import is_chat_url
+        from .llm_chat import is_chat_url, mode_for
 
         return "chat" if is_chat_url(self.gateway_url) else "responses"
 
     def public(self) -> dict:
         """클라이언트에 내려도 되는 설정만."""
+        models: list[dict] = []
+        if self.provider != "mock":
+            for upstream in self.upstreams():
+                for name in upstream.models:
+                    if any(m["id"] == name for m in models):
+                        continue
+                    models.append({"id": name, "label": MODEL_LABELS.get(name, name),
+                                   "api": upstream.mode,
+                                   "credits": 1 if self.provider == "mock" else credit_base(name)})
         return {
             "env": self.env,
             "baseUrl": self.base_url,
@@ -207,6 +321,9 @@ class Settings:
             "signupEnabled": self.signup_enabled,
             "demo": self.seed_demo,
             "model": self.model,
+            "models": models,
+            "creditRule": {"base": credit_base(self.model), "tokenFree": CREDIT_TOKEN_FREE,
+                           "tokenStep": CREDIT_TOKEN_STEP},
             "referral": {
                 "enabled": self.referral_enabled,
                 "bonusCredits": self.referral_bonus_credits,

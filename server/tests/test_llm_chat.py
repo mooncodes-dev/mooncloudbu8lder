@@ -99,3 +99,34 @@ def test_chat_to_responses_tool_calls():
 def test_chat_to_responses_empty():
     assert llm_chat.chat_to_responses({}) == {"output_text": ""}
     assert llm_chat.chat_to_responses({"choices": []}) == {"output_text": ""}
+
+
+def test_responses_endpoint():
+    assert llm_chat.responses_endpoint("https://jarvisai.to/v1") == "https://jarvisai.to/v1/responses"
+    full = "https://jarvisai.to/v1/responses"
+    assert llm_chat.responses_endpoint(full) == full
+    assert llm_chat.responses_endpoint(full + "/") == full
+
+
+def test_upstreams_chain():
+    one = Settings(gateway_url="https://new.xinjianya.top/v1/chat/completions", gateway_key="k1",
+                   model="gemini-3.1-pro-enhanced", model_fallbacks=("gemini-3.1-pro", "gemini-3.5-flash"))
+    ups = one.upstreams()
+    assert [u.mode for u in ups] == ["chat"]
+    assert ups[0].models == ("gemini-3.1-pro-enhanced", "gemini-3.1-pro", "gemini-3.5-flash")
+
+    two = Settings(gateway_url="https://new.xinjianya.top/v1/chat/completions", gateway_key="k1",
+                   model="gemini-3.1-pro-enhanced",
+                   upstream2_url="https://jarvisai.to/v1", upstream2_key="k2",
+                   upstream2_models=("gpt-6-astra", "gpt-6.1-sol"))
+    ups = two.upstreams()
+    assert [(u.mode, u.models) for u in ups] == [("chat", ("gemini-3.1-pro-enhanced",)),
+                                                 ("responses", ("gpt-6-astra", "gpt-6.1-sol"))]
+    # 키가 없으면 그 업스트림은 건너뛴다
+    assert len(Settings(gateway_url="https://x/v1/chat/completions", gateway_key="").upstreams()) == 0
+
+
+def test_error_line_normalizes():
+    from server.app.generation import _error_line
+    assert _error_line({"file": "src/App.tsx", "line": 68, "text": "Expected ';'"}) == "- src/App.tsx:68 Expected ';'"
+    assert _error_line("그냥 문자열") == "그냥 문자열"
