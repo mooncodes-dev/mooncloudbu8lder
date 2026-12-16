@@ -34,6 +34,8 @@ ARCHITECT_MODELS = ("gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b")
 BACKEND_MODELS = ("nvidia/nemotron-3-ultra-550b-a55b", "gpt-6-astra", "gemini-3.5-flash")
 FRONTEND_MODELS = ("moonshotai/kimi-k3.1-pro", "minimaxai/minimax-m3.1-flash", "gemini-3.5-flash",
                    "nvidia/nemotron-3-ultra-550b-a55b")
+FAST_ARCHITECT_TIMEOUT = 180.0   # 총괄 1순위(jarvis)는 빨리 포기하고 nemotron 으로
+FAST_FRONTEND_TIMEOUT = 200.0    # 프런트 1순위(kimi)도 자주 504 — 빨리 다음 후보로
 
 
 def step_timeout() -> float:
@@ -82,7 +84,7 @@ def _spec_text(spec: dict) -> str:
     return json.dumps(spec, ensure_ascii=False)[:6000]
 
 
-async def _architect(prompt_text: str, model: str) -> tuple[dict, str, dict]:
+async def _architect(prompt_text: str, model: str, timeout: float | None = None) -> tuple[dict, str, dict]:
     ask = (
         prompt_text +
         "\n\n[총괄 아키텍트 역할]\n"
@@ -101,7 +103,7 @@ async def _architect(prompt_text: str, model: str) -> tuple[dict, str, dict]:
         "backend 역할 파일은 타입·상태·데이터 로직, frontend 역할 파일은 화면·컴포넌트·스타일입니다. "
         "파일은 6~12개, 항상 src/App.tsx 와 src/main.tsx 를 포함하고, src/lib/db.ts 는 만들지 마세요(서버가 넣습니다)."
     )
-    payload = await call_model(ask, models=list(ARCHITECT_MODELS), timeout=step_timeout())
+    payload = await call_model(ask, models=[model], timeout=timeout or step_timeout())
     text = text_of(payload)
     spec = _json_block(text)
     if not spec.get("files"):
@@ -111,9 +113,10 @@ async def _architect(prompt_text: str, model: str) -> tuple[dict, str, dict]:
 
 
 async def _files_of_step(step_prompt: str, models: list[str], tool_defs: list[dict] | None,
-                         project: dict, usage_total: dict, used: list[dict]) -> list[dict]:
+                         project: dict, usage_total: dict, used: list[dict],
+                         timeout: float | None = None) -> list[dict]:
     payload = await call_model(step_prompt, tool_defs=tool_defs, models=models,
-                               timeout=step_timeout())
+                               timeout=timeout or step_timeout())
     _sum_usage(usage_total, payload.get("usage") or {})
     from .generation import function_calls
 
@@ -137,7 +140,7 @@ async def _files_of_step(step_prompt: str, models: list[str], tool_defs: list[di
                       {"type": "function_call_output", "call_id": call_id,
                        "output": json.dumps(result, ensure_ascii=False)[:6000]}]
         payload = await call_model(step_prompt, tool_defs=tool_defs, items=items, models=models,
-                                   timeout=step_timeout())
+                                   timeout=timeout or step_timeout())
         _sum_usage(usage_total, payload.get("usage") or {})
     files, _deletes = parse_output(text_of(payload))
     return files
@@ -152,7 +155,13 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
 
     set_stage("thinking", "총괄 설계 중")
     architect = pick(ARCHITECT_MODELS)
-    spec, _raw, arch_usage = await _architect(prompt_text, architect)
+    try:
+        spec, _raw, arch_usage = await _architect(prompt_text, architect, timeout=FAST_ARCHITECT_TIMEOUT)
+    except GenerationError as exc:
+        fallback = [m for m in ARCHITECT_MODELS if m in _available() and m != architect] or [pick(BACKEND_MODELS)]
+        print(f"[pipeline] 총괄 {architect} 실패({exc.code}) → {fallback[0]}", flush=True)
+        architect = fallback[0]
+        spec, _raw, arch_usage = await _architect(prompt_text, architect)
     _sum_usage(usage, arch_usage)
     steps.append({"step": 1, "role": "architect", "model": architect,
                   "files": len(spec.get("files") or []), "tokens": int(arch_usage.get("total_tokens") or 0)})
@@ -206,9 +215,15 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
         "`src/lib/db.ts` 도 만들지 마세요. 스타일은 `src/index.css` 의 CSS 변수·클래스를 쓰고 라이브러리 없이 인라인 SVG 로 그립니다. "
         "파일 블록만 출력합니다."
     )
-    frontend_files = await _files_of_step(
-        frontend_prompt, [m for m in FRONTEND_MODELS if m in _available()] or [frontend_model],
-        None, project, usage, used)
+    try:
+        frontend_files = await _files_of_step(frontend_prompt, [frontend_model], None, project,
+                                              usage, used, timeout=FAST_FRONTEND_TIMEOUT)
+    except GenerationError as exc:
+        others = [m for m in FRONTEND_MODELS if m in _available() and m != frontend_model]
+        print(f"[pipeline] 프런트 {frontend_model} 실패({exc.code}) → {others[:3]}", flush=True)
+        if not others:
+            raise
+        frontend_files = await _files_of_step(frontend_prompt, others, None, project, usage, used)
     steps.append({"step": 3, "role": "frontend", "model": frontend_model, "files": len(frontend_files),
                   "tokens": usage.get("total_tokens", 0)})
 
