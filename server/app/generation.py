@@ -318,7 +318,7 @@ def create_job(project_id: str, user: dict[str, Any], kind: str, prompt: str, re
                 "id": job_id, "project_id": project_id, "user_id": user["id"], "kind": kind,
                 "status": "queued", "stage": "queued", "detail": STAGE_TEXT["queued"],
                 "credits_charged": base_cost, "provider": settings.provider,
-                "model": (model or "").strip() or None, "created_at": db.now_ms(),
+                "model": used_model, "created_at": db.now_ms(),
             })
             db.insert("job_prompts", {"job_id": job_id, "prompt": (prompt or "")[:12000]})
             db.audit(user["id"], "job.create", "job", job_id, request_ip, {"kind": kind})
