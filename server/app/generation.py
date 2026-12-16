@@ -22,7 +22,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import billing, db, deps, http, llm_chat, tools
-from .config import ROOT, credit_base, credit_estimate, settings
+from .config import MULTI_AGENT, ROOT, credit_base, credit_estimate, settings
 from .prompt import SYSTEM, build_prompt
 from ..replay import sample_app
 
@@ -358,11 +358,16 @@ def settle_tokens(job: dict, meta: dict, files: list[dict], prompt_text: str) ->
     extra = 0 if settings.provider == "mock" else max(0, int(plan_credits["extra"]))
     charged_extra = 0
     note_extra = ""
+    pipe_note = ""
+    if (job.get("model") or "").strip() == MULTI_AGENT:
+        from . import pipeline
+
+        pipe_note = pipeline.summary_note(meta)
     if extra:
         ok, _balance = billing.charge_credits(
             job["user_id"], extra, "generation_tokens", "job", job["id"],
             f"{model} · 토큰 {plan_credits['tokens']:,}{' 추정' if plan_credits['estimated'] else ''} "
-            f"· 기본 {plan_credits['base']} + 토큰 {extra}")
+            f"· 기본 {plan_credits['base']} + 토큰 {extra}" + (f" · {pipe_note}" if pipe_note else ""))
         charged_extra = extra if ok else 0
         if not ok:
             note_extra = f"잔액 부족으로 {extra}크레딧 미정산"
@@ -371,7 +376,8 @@ def settle_tokens(job: dict, meta: dict, files: list[dict], prompt_text: str) ->
     db.update("jobs", job["id"], {"credits_charged": total_charged})
     job["credits_charged"] = total_charged
     return {**plan_credits, "baseCharged": base_charged, "extraCharged": charged_extra,
-            "totalCharged": total_charged, "note": note_extra}
+            "totalCharged": total_charged, "note": note_extra,
+            **({"pipeline": meta.get("pipeline", {}).get("steps")} if pipe_note else {})}
 
 
 async def run_job(job_id: str) -> None:
@@ -560,6 +566,11 @@ async def produce(job: dict, project: dict, prompt_text: str, base_files: list[d
     """provider 별로 파일과 메타를 만든다."""
     mode = "create" if job["kind"] == "create" else "edit"
     prompt = job_prompt(job["id"])
+    chosen = (job.get("model") or "").strip() or settings.default()
+    if settings.provider != "mock" and chosen == MULTI_AGENT:
+        from . import pipeline  # 순환 import 방지
+
+        return await pipeline.run_pipeline(job, project, prompt_text, base_files, set_stage)
     if settings.provider == "mock":
         for stage, seconds in (("thinking", settings.mock_delay), ("tools", settings.mock_delay),
                                ("parsing", settings.mock_delay), ("validating", settings.mock_delay)):
@@ -586,8 +597,10 @@ def next_model(job: dict) -> str:
 
 
 def model_allowed(name: str) -> bool:
-    """UI에서 고를 수 있는 모델인지(설정된 업스트림의 모델 목록 기준)."""
+    """UI에서 고를 수 있는 모델인지(3단 협업 + 설정된 업스트림의 모델 목록)."""
     name = (name or "").strip()
+    if name == MULTI_AGENT:
+        return settings.provider != "mock"
     return bool(name) and any(name in up.models for up in settings.upstreams())
 
 
@@ -872,7 +885,12 @@ async def repair(job: dict, project: dict, files: list[dict], errors: list, stat
                 "\n\n".join(f'<file path="{f["path"]}">\n{f["content"][:24000]}\n</file>'
                            for f in files if f["path"] != "src/lib/db.ts") +
                 "\n\n수정한 파일만 <file> 블록으로 출력하고 설명은 쓰지 마세요.")
-        payload = await call_model(body, model=(job.get("model") or "").strip() or None)
+        repair_model = (job.get("model") or "").strip()
+        if repair_model == MULTI_AGENT:
+            from . import pipeline
+
+            repair_model = pipeline.pick(pipeline.ARCHITECT_MODELS)
+        payload = await call_model(body, model=repair_model or None)
         changed, deletes = parse_output(text_of(payload))
         return merge_files(files, changed, deletes) if changed else []
     except GenerationError:

@@ -70,7 +70,9 @@ PLANS: dict[str, dict] = {
 }
 # ── 크레딧 차감 ────────────────────────────────────────────────────────────
 # 기본 요금은 모델 등급별, 초과분은 실제 토큰량으로 정산한다.
+MULTI_AGENT = "multi-agent-team"
 MODEL_BASE_CREDITS = {
+    MULTI_AGENT: 3,                            # 3단 협업(총괄·백엔드·프런트) 기본 3크레딧
     "nvidia/nemotron-3-ultra-550b-a55b": 3,   # 550B ultra — 대형 모델 등급
     "moonshotai/kimi-k3.1-pro": 2,
     "minimaxai/minimax-m3.1-flash": 1,
@@ -132,6 +134,7 @@ PLAN_ORDER = ("free", "pro", "studio")
 PAID_PLANS = ("pro", "studio")
 # UI 모델 선택기에 보여 줄 이름 — 없는 모델은 id 그대로 노출한다.
 MODEL_LABELS = {
+    MULTI_AGENT: "🤝 3단 협업 (총괄·백엔드·프런트)",
     "nvidia/nemotron-3-ultra-550b-a55b": "Nemotron 3 Ultra 550B",
     "moonshotai/kimi-k3.1-pro": "Kimi K3.1 Pro",
     "minimaxai/minimax-m3.1-flash": "MiniMax M3.1 Flash",
@@ -297,6 +300,8 @@ class Settings:
     def default(self) -> str:
         """UI 기본 선택 모델 — 없으면 1번 업스트림의 첫 모델."""
         name = (self.default_model or "").strip()
+        if name == MULTI_AGENT:
+            return name
         if name and any(name in up.models for up in self.upstreams()):
             return name
         return self.model
@@ -363,6 +368,8 @@ class Settings:
         """클라이언트에 내려도 되는 설정만."""
         models: list[dict] = []
         if self.provider != "mock":
+            models.append({"id": MULTI_AGENT, "label": MODEL_LABELS[MULTI_AGENT],
+                           "api": "pipeline", "credits": credit_base(MULTI_AGENT)})
             for upstream in self.upstreams():
                 for name in upstream.models:
                     if any(m["id"] == name for m in models):

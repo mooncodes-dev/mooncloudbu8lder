@@ -200,3 +200,27 @@ def test_chat_body_reasoning_effort():
                                     reasoning_effort="low")
     assert body["reasoning_effort"] == "low"
     assert "reasoning_effort" not in llm_chat.build_chat_body(model="m", instructions="s", input_value="hi")
+
+
+def test_pipeline_helpers():
+    from server.app import pipeline
+
+    spec = pipeline._json_block('```json\n{"appTitle":"물 기록","files":[{"path":"src/App.tsx","role":"frontend"}]}\n```')
+    assert spec["appTitle"] == "물 기록" and spec["files"][0]["path"] == "src/App.tsx"
+    assert pipeline._json_block("설명만 있고 JSON 없음") == {}
+    assert pipeline._json_block("앞부분 {bad json} 뒷부분") == {}
+    assert pipeline.MULTI == "multi-agent-team"
+
+
+def test_multi_agent_is_selectable_and_default(monkeypatch):
+    from server.app import generation
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "provider", "gateway")
+    monkeypatch.setattr(settings, "default_model", "multi-agent-team")
+    monkeypatch.setattr(settings, "gateway_key", "k1")
+    monkeypatch.setattr(settings, "gateway_url", "https://new.xinjianya.top/v1/chat/completions")
+    assert generation.model_allowed("multi-agent-team") is True
+    assert settings.default() == "multi-agent-team"
+    assert settings.public()["models"][0]["id"] == "multi-agent-team"
+    assert settings.public()["models"][0]["credits"] == 3
