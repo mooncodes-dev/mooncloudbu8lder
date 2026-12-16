@@ -1,0 +1,448 @@
+{
+ "version": 1,
+ "updatedAt": "2026-12-15",
+ "source": "kmong-demand-research-2026-12-15",
+ "note": "크몽·숨고 실수요 조사(work/kmong_demand_research.md)에서 고른 풀스택 업무 앱 20종. 단순 랜딩이 아니라 관리자 화면·상태 워크플로우·표/엑셀·대시보드를 갖는 외주 납품 수준 명세.",
+ "kinds": [
+  "dashboard",
+  "list",
+  "kanban",
+  "form",
+  "calendar",
+  "gallery",
+  "landing",
+  "table",
+  "calculator",
+  "timeline"
+ ],
+ "verification": {
+  "count": 20,
+  "minPromptChars": 2468,
+  "avgPromptChars": 2616,
+  "collectionsPerTemplate": [
+   4
+  ]
+ },
+ "templates": [
+  {
+   "id": "landing-lead-desk",
+   "category": "product",
+   "title": "랜딩 문의·리드 관리실",
+   "desc": "광고 랜딩의 문의를 받아 상담·견적·계약까지 상태로 관리하는 리드 데스크",
+   "badge": "크몽 인기",
+   "icon": "🧲",
+   "kind": "landing",
+   "collections": [
+    "leads",
+    "activities",
+    "services",
+    "settings"
+   ],
+   "prompt": "병원·학원·인테리어 같은 오프라인 업체가 광고로 유입된 문의를 놓치지 않도록, 공개 랜딩과 문의 관리자 화면을 한 앱에 담아줘. 사장님은 폰으로 새 문의를 확인하고, 직원은 상담 이력을 남긴다.\n화면은 4개야. '랜딩'은 상단에 업체명·한 줄 소개·대표 전화·상담 가능 시간, 서비스 3개(이름·시작가·소요 시간), 실제 후기 2개, 그리고 이름·연락처·문의 내용·유입 경로를 받는 문의 폼으로 구성해. 제출하면 leads에 status '신규'로 저장하고 '접수되었습니다. 24시간 안에 연락드립니다' 화면을 보여줘. '문의 보드'는 상태별 칸반(신규·연락함·상담예약·견적발송·계약·보류)이고 카드에 이름·서비스·경과 시간이 보여야 해. '문의 상세'는 연락처·문의 원문·상담 이력 타임라인·다음 연락 예정일·메모를 보여주고 상태를 바꾸면 activities에 기록을 남겨. '설정'은 업체 정보·서비스 단가·응답 기한(시간)·관리자 PIN을 수정해.\nDB는 src/lib/db.ts의 useCollection을 써. leads는 name:string, phone:string, email:string, channel:string(네이버·인스타·구글·소개·기타), serviceId:string, message:string, status:string, assignee:string, nextActionAt:string(YYYY-MM-DD), memo:string. activities는 leadId:string, kind:string(전화·문자·방문·견적), note:string, at:string. services는 name:string, priceFrom:number, durationMin:number, active:boolean. settings는 companyName:string, phone:string, openHours:string, responseSlaHours:number, adminPin:string. id·createdAt·updatedAt은 서버가 정하게 둬.\n규칙: 신규 문의가 들어오면 경과 시간을 '3시간 전'처럼 보여주고, 응답 기한을 넘긴 문의는 목록 맨 위에 '미응답' 표시로 고정해. 같은 전화번호(하이픈 제거 후 비교)로 이미 접수된 문의가 있으면 저장 전에 '이미 접수된 번호입니다. 기존 문의에 이어 기록할까요?'를 물어. 채널별 유입 건수와 상태별 건수를 상단 지표 카드 4개(이번 주 신규·미응답·상담예약·계약 전환율)로 계산해 보여주고, 채널별 막대 차트 1개를 인라인 SVG로 그려. 전환율은 계약 건수 ÷ 전체 문의 건수로 소수 첫째 자리까지 표시해.\nseed는 실제 상담처럼 넣어줘: 리드 12건(김서연·박준호·이지훈·최민아·정다은·한지우·오세훈·윤가영·배성민·서지혜·문태호·임소라), 채널은 네이버·인스타·구글·소개를 섞고, 상태는 신규 3·연락함 2·상담예약 2·견적발송 2·계약 2·보류 1로. nextActionAt은 2026-12-15부터 하루 간격으로 넣고, activities는 리드 5건에 2개씩(전화 상담, 견적 문자 발송) 넣어. services는 '욕실 리모델링' 3,800,000원 240분, '주방 교체' 5,200,000원 300분, '도배·장판' 1,400,000원 120분.\n문의 보드에는 이름·전화번호 뒤 4자리 검색, 서비스 필터, 경과 시간 정렬(오래된 순/최신 순)을 넣고 결과가 없으면 '조건에 맞는 문의가 없습니다'를 보여줘. 목록 우측 상단 'CSV 내보내기'는 지금 필터에 걸린 문의를 헤더 포함 CSV로 내려받게 해(파일명 문의목록_2026-12-15.csv).\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 딥 그린 #1F5C48 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "홈페이지 신규 제작",
+    "market": "790,000~1,390,000원 (관리자페이지 포함 패키지)",
+    "why": "홈페이지 신규 제작은 크몽 IT 최대 시장(5,375개). 패키지 차이가 입력폼·관리자페이지·통계다."
+   }
+  },
+  {
+   "id": "shop-order-ops",
+   "category": "product",
+   "title": "자사몰 주문·배송 백오피스",
+   "desc": "주문 접수부터 출고·배송·교환까지 상태로 굴리는 쇼핑몰 운영 화면",
+   "badge": "크몽 인기",
+   "icon": "📦",
+   "kind": "dashboard",
+   "collections": [
+    "orders",
+    "products",
+    "returns",
+    "settings"
+   ],
+   "prompt": "스마트스토어·자사몰을 병행하는 소규모 셀러가 주문을 한 화면에서 처리하는 백오피스를 만들어줘. 하루 주문 30~80건 규모이고, 사장과 직원 1명이 같이 쓴다.\n화면은 5개야. '대시보드'는 오늘 매출·신규 주문·배송 중·취소/교환 건수 카드 4개, 최근 7일 매출 막대 차트, 상태별 주문 수를 보여줘. '주문'은 표 형태(주문번호·주문일시·주문자·상품 요약·결제금액·상태·송장)이고 상태 필터 칩과 기간 필터(오늘·7일·30일·전체), 주문번호/주문자 검색, 금액·일시 정렬이 있어야 해. '주문 상세'는 품목 표(상품명·수량·단가·금액), 결제 정보(결제수단·결제금액·배송비·할인), 배송 정보(받는 사람·연락처·주소·요청사항), 택배사·송장번호 입력, 상태 변경 이력, 처리 메모를 보여줘. '상품'은 SKU·상품명·판매가·재고·안전재고·판매중 여부를 관리하고 재고가 안전재고 이하인 상품을 상단에 경고로 모아. '설정'은 쇼핑몰명·무료배송 기준금액·기본 택배사·관리자 PIN을 관리해.\nDB는 useCollection을 써. orders는 orderNo:string, orderedAt:string, customerName:string, phone:string, address:string, channel:string(자사몰·스마트스토어·쿠팡), items:배열([{sku, name, qty, unitPrice}]), subtotal:number, shippingFee:number, discount:number, paidAmount:number, payMethod:string, status:string, courier:string, trackingNo:string, memo:string. products는 sku:string, name:string, price:number, stock:number, safeStock:number, active:boolean. returns는 orderId:string, type:string(교환·반품·환불), reason:string, status:string(접수·수거중·처리완료·거절), refundAmount:number, at:string. settings는 shopName:string, freeShipOver:number, baseShippingFee:number, defaultCourier:string, adminPin:string.\n상태 흐름은 '결제대기 → 결제완료 → 상품준비 → 배송중 → 배송완료'이고 여기서 '취소·교환·반품'으로 갈라져. 배송중으로 바꿀 때 송장번호가 비어 있으면 저장을 막고 '송장번호를 입력해 주세요'를 보여줘. 금액은 모두 원 단위 정수로 저장하고 품목 합계 = Σ(수량×단가), 결제금액 = 품목 합계 + 배송비 − 할인으로 계산해. 품목 합계가 무료배송 기준 이상이면 배송비를 0으로 자동 제안해. 오늘 매출은 오늘 주문 중 취소·환불을 뺀 paidAmount 합계야. 상태를 바꾸면 재고를 자동으로 건드리지 말고 '재고에서 −2 차감할까요?'를 물어 확인했을 때만 products.stock을 수정해.\nseed: 상품 8개(린넨 셔츠 39,000원 재고 42, 세라믹 머그 18,000원 재고 6, 오브제 트레이 24,000원 재고 0, 코튼 에코백 12,000원, 유리 화병 32,000원, 우드 트레이 27,000원, 캔들 100g 21,000원, 왁스 melt 9,000원), 주문 14건(2026-12-08~12-15, 상태 골고루, 결제금액 24,000~198,000원), 교환/반품 3건, 받는 사람은 김민지·이현우·박소연·정재훈 등 실제 주소 형태(서울 서초구 방배로 …).\n주문 표는 한 화면에 10행씩 페이지로 나누고 하단에 '1-10 / 14건'을 표시해. 행을 누르면 상세가 열리고, 목록에서 상태만 빠르게 바꾸는 셀렉트도 넣어. CSV 내보내기는 지금 필터의 주문을 주문번호·주문일·주문자·상품요약·결제금액·상태·송장으로 내보내. 주문 상세의 '거래명세서 인쇄'는 @media print로 탭과 버튼을 숨기고 A4 한 장에 상호·사업자번호·주문번호·품목 표·공급가액·부가세·합계·배송지를 그린 뒤 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 딥 네이비 #1E3A5F 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "쇼핑몰 신규 제작",
+    "market": "330,000~1,320,000원 (맞춤 쇼핑몰)",
+    "why": "353개 서비스, 상품/장바구니/결제/주문관리가 표준 요구. 주문·배송·교환 관리가 실사용 핵심."
+   }
+  },
+  {
+   "id": "warehouse-inout",
+   "category": "work",
+   "title": "창고 입출고·발주 관리",
+   "desc": "품목별 현재고와 안전재고, 입출고 전표, 발주 제안까지 한 번에",
+   "badge": "크몽 인기",
+   "icon": "🏷️",
+   "kind": "table",
+   "collections": [
+    "items",
+    "movements",
+    "partners",
+    "settings"
+   ],
+   "prompt": "도소매·온라인 셀러가 엑셀 대신 쓰는 재고 관리 앱을 만들어줘. 품목 200개 규모, 창고 2곳(본창고·매장), 입출고 전표를 쌓아 현재고를 계산한다.\n화면은 5개야. '재고 현황'은 SKU·품목명·분류·창고·현재고·안전재고·단가·재고금액 표이고, 안전재고 미달 행은 붉은 점으로 표시하며 상단에 '발주 필요 7건' 같은 요약을 보여줘. '입출고'는 전표 목록(일시·구분·품목·수량·창고·거래처·사유)과 전표 등록 폼(구분: 입고/출고/조정, 품목 선택, 수량, 창고, 거래처, 사유, 메모)으로 구성해. '발주 제안'은 안전재고 미달 품목을 모아 추천 발주 수량과 예상 금액을 보여주고, 체크한 품목으로 발주서를 인쇄할 수 있게 해. '거래처'는 매입처·납품처를 구분해 연락처·평균 납기일을 관리해. '설정'은 회사명·창고 목록·관리자 PIN을 관리해.\nDB는 useCollection을 써. items는 sku:string, name:string, category:string, unit:string, unitCost:number, safeStock:number, supplierId:string, active:boolean. movements는 itemId:string, type:string(입고·출고·조정), qty:number, warehouse:string, partnerId:string, reason:string(매입·판매·반품·실사·폐기), at:string, note:string. partners는 name:string, type:string(매입처·납품처), manager:string, phone:string, leadTimeDays:number. settings는 companyName:string, warehouses:배열(['본창고','매장']), adminPin:string.\n규칙: 현재고는 해당 품목의 movements를 모두 더해 계산해(입고 +qty, 출고 −qty, 조정은 +/− 부호 있는 qty). 창고별 현재고와 전체 현재고를 따로 보여줘. 조정 전표는 사유를 반드시 고르게 하고, 출고 수량이 현재고보다 크면 저장 전에 '현재고 3개인데 5개를 출고합니다. 계속할까요?'를 물어. 발주 제안 수량은 max(0, 안전재고×2 − 현재고)로 계산하고 예상 금액은 수량×unitCost야. 재고금액 합계와 품목별 재고 회전(최근 30일 출고 수량)을 카드와 막대 차트로 보여줘.\nseed: 품목 10개(린넨 원단 120cm·코튼 원단·가죽 손잡이·지퍼 20cm·박음질 실·택 100장·포장 박스 S·포장 박스 M·완충재·스티커 세트, 단가 500~18,000원, 안전재고 10~50), 거래처 4곳(대구원단상사·한성부자재·서울포장·방배물산), 입출고 전표 24건(2026-11-20~12-14, 입고·출고·조정 섞어서), 그중 3개 품목은 현재고가 안전재고 아래가 되게.\n표는 SKU·품목명 검색, 분류·창고 필터, 현재고·재고금액 정렬을 넣어. 전표 목록은 기간 필터와 구분 필터를 두고 페이지당 15건으로 나눠. CSV 내보내기는 재고 현황과 전표 각각에 두고(재고현황_2026-12-15.csv), 발주서 인쇄는 @media print로 A4에 회사명·발주일·매입처·품목 표·수량·단가·금액·합계·담당자 서명란을 그린 뒤 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 벽돌색 #8C3B2E 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "업무 자동화 · ERP",
+    "market": "330,000~1,100,000원 (재고·발주 시스템)",
+    "why": "재고 입출고·현재고·부족 알림·발주는 CRM/ERP 상세 페이지의 공통 판매 기능."
+   }
+  },
+  {
+   "id": "b2b-quote-order",
+   "category": "work",
+   "title": "B2B 견적·발주·납품 대장",
+   "desc": "견적서 발행부터 수주·발주·납품까지 이어지는 기업 거래 문서 흐름",
+   "badge": "크몽 인기",
+   "icon": "📄",
+   "kind": "table",
+   "collections": [
+    "quotes",
+    "partners",
+    "orders",
+    "settings"
+   ],
+   "prompt": "인쇄·제조·인테리어 같은 B2B 거래에서 견적서를 만들고 수주하면 발주·납품까지 따라가는 대장 앱을 만들어줘. 영업 담당 2명이 거래처별 견적을 내고 사장이 승인한다.\n화면은 5개야. '견적 목록'은 견적번호·거래처·발행일·유효기간·합계·상태·담당자 표이고 상태·기간·담당자 필터가 있어. '견적 작성'은 거래처를 고르면 그 거래처 등급 단가가 품목별로 자동 채워지고, 품목 행을 추가·삭제하며 수량·단가·금액을 계산해. 저장 후 '견적서 인쇄'로 넘어가. '진행 보드'는 수주 건을 발주·납품완료 칸으로 옮기는 칸반이고 납기 지연 건을 붉게 표시해. '거래처'는 상호·사업자번호·대표·담당자·결제 조건·등급·누적 수주액을 보여줘. '설정'은 우리 회사 정보(상호·사업자번호·대표·주소·계좌)·부가세율·관리자 PIN을 관리해.\nDB는 useCollection을 써. quotes는 quoteNo:string, partnerId:string, issuedAt:string, validUntil:string, items:배열([{name, spec, qty, unitPrice}]), subtotal:number, vat:number, total:number, status:string(작성·발송·수주·실주), owner:string, memo:string. partners는 name:string, bizNo:string, ceo:string, manager:string, phone:string, grade:string(A·B·C), paymentTerms:string, address:string. orders는 quoteId:string, poNo:string, dueDate:string, deliveredAt:string, status:string(발주·제작중·납품완료), note:string. settings는 companyName:string, bizNo:string, ceo:string, address:string, bankAccount:string, vatRate:number, adminPin:string.\n계산: 품목 금액 = 수량×단가, 공급가액 = Σ품목 금액, 부가세 = round(공급가액×vatRate/100), 합계 = 공급가액+부가세. 견적번호는 'Q-2026-12-001' 형식으로 그 달 마지막 번호+1. 유효기간이 지난 견적은 목록에서 '기간만료' 배지로 보여주고 상태 변경을 막아. 수주로 바꾸면 orders에 같은 quoteId로 발주 행을 자동 생성하고 납기일 기본값을 발행일+14일로 제안해. 거래처별 누적 수주액과 이번 달 견적 금액을 카드 3개로, 담당자별 수주 건수를 막대 차트로 보여줘.\nseed: 거래처 5곳(대성인쇄·한빛제조·서초종합건설·미래기획·정우상사, 등급 A~C), 견적 10건(2026-11-10~12-14, 상태 작성 2·발송 3·수주 3·실주 2, 합계 1,200,000~18,600,000원), 품목은 '카탈로그 16p 500부'·'패키지 박스 인쇄'·'현수막 6m'·'스티커 1,000장'·'철제 프레임' 같은 실제 품목, orders 3건(납품완료 1, 제작중 2).\n목록은 견적번호·거래처명 검색, 상태·담당자 필터, 합계·발행일 정렬을 넣어. 견적서 인쇄는 @media print에서 탭·버튼을 숨기고 A4 한 장에 회사 정보·견적번호·거래처·유효기간·품목 표(품목·규격·수량·단가·금액)·공급가액·부가세·합계·계좌·담당자 서명란을 그린 뒤 window.print()를 호출해. CSV 내보내기는 견적 목록을 헤더 포함으로 내보내.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 먹색 #26303B 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "업무 자동화 (발주서·견적서 PDF)",
+    "market": "150,000~1,100,000원 (문서 자동화)",
+    "why": "제조업 발주서 엑셀·PDF 자동화 1,100,000원 상품, 견적·주문·엑셀 내보내기는 상위 패키지 공통 기능."
+   }
+  },
+  {
+   "id": "salon-booking-desk",
+   "category": "work",
+   "title": "미용실 예약·노쇼 관리",
+   "desc": "담당자별 시간대 예약과 방문 이력, 노쇼 카운트까지 보는 뷰티샵 데스크",
+   "badge": "크몽 인기",
+   "icon": "💇",
+   "kind": "calendar",
+   "collections": [
+    "bookings",
+    "customers",
+    "services",
+    "staff"
+   ],
+   "prompt": "1인~3인 미용실·네일·피부관리샵의 예약 데스크를 만들어줘. 원장과 직원이 각자 담당 예약을 보고, 데스크에서는 전화 예약을 바로 넣는다.\n화면은 5개야. '오늘'은 10:00~20:00을 30분 슬롯으로 나눈 시간축에 담당자 열을 두고 예약 블록을 배치한 일간 캘린더야. 빈 슬롯을 누르면 그 시간·담당자로 예약 등록 폼이 열려. '예약 목록'은 날짜·담당자·상태 필터가 있는 표(시간·고객·시술·담당자·금액·상태·예약금)이고 오늘/내일/이번 주 탭을 둬. '고객'은 이름·연락처·첫 방문일·총 방문·노쇼 횟수·시술 메모(염색약 알레르기 등)를 보여주고, 고객을 누르면 지난 시술 이력이 시간순으로 나와. '정산'은 오늘 완료된 예약의 시술 금액 합계와 담당자별 실적을 보여줘. '설정'은 영업시간·슬롯 단위·시술 메뉴·담당자·관리자 PIN을 관리해.\nDB는 useCollection을 써. bookings는 customerId:string, date:string(YYYY-MM-DD), startTime:string(HH:MM), durationMin:number, staffId:string, serviceIds:배열, status:string(예약·확정·방문·완료·노쇼·취소), deposit:number, memo:string. customers는 name:string, phone:string, firstVisitAt:string, visitCount:number, noShowCount:number, memo:string. services는 name:string, price:number, durationMin:number, active:boolean. staff는 name:string, role:string, workDays:배열(['월','화'…]), color:string.\n규칙: 같은 담당자에 시간이 겹치는 예약은 저장하지 말고 '14:00에 이미 김지은 고객 예약이 있습니다'라고 알려줘. 종료 시간은 시작+소요 시간으로 계산하고 캘린더 블록 높이에 반영해. 시술을 여러 개 고르면 소요 시간과 금액을 합산해. 상태를 '완료'로 바꾸면 고객 visitCount를 +1, '노쇼'로 바꾸면 noShowCount를 +1 하고, 노쇼 2회 이상 고객은 예약 등록 시 '예약금을 받는 것을 권장합니다' 안내를 띄워. 오늘 매출은 완료 상태의 시술 금액 합계에서 예약금을 뺀 잔금 기준으로 계산해.\nseed: 고객 10명(김지은·이수민·박하늘·정유진·최아라·한소희·윤미래·서지영·강민서·조은비), 시술 5개(컷 25,000원 40분, 컷+펌 89,000원 150분, 염색 79,000원 120분, 클리닉 45,000원 60분, 속눈썹 55,000원 90분), 담당자 3명(원장 서윤, 직원 민지, 직원 하영), 2026-12-15~12-20 예약 18건(완료 6·확정 8·예약 2·노쇼 1·취소 1).\n캘린더는 날짜를 좌우로 넘기는 버튼과 '오늘' 버튼을 두고, 모바일에서는 담당자 열을 가로 스크롤 대신 담당자 선택 세그먼트로 바꿔 1열로 보여줘. 목록 검색은 고객명·전화번호 뒷자리로 하고 상태 필터와 시간 정렬을 넣어. CSV 내보내기는 기간 내 예약을 날짜·시간·고객·연락처·시술·담당자·금액·상태로 내보내.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 자주색 #6B2D4F 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "숨고 매장관리 · 가게 예약",
+    "market": "평균 420,000원 (숨고 484건) ~ 590,000원",
+    "why": "예약·순번대기·고객관리는 매장관리 시장의 핵심. 1인 뷰티샵은 홈인스튜디오 상세 업종."
+   }
+  },
+  {
+   "id": "studio-room-booking",
+   "category": "work",
+   "title": "스터디룸·연습실 예약",
+   "desc": "룸별 시간제 예약과 이용권 차감, 피크 요금 계산까지",
+   "badge": "크몽 인기",
+   "icon": "🚪",
+   "kind": "calendar",
+   "collections": [
+    "rooms",
+    "bookings",
+    "passes",
+    "settings"
+   ],
+   "prompt": "스터디룸·연습실·파티룸을 시간 단위로 빌려주는 공간 운영자를 위한 예약 앱을 만들어줘. 룸 4개, 하루 예약 10~25건 규모다.\n화면은 4개야. '타임테이블'은 룸별로 09:00~23:00을 1시간 칸으로 그린 격자이고 예약된 칸은 고객명과 금액이 보여. 빈 칸을 누르면 그 룸·시간으로 예약 등록이 열려. '예약 목록'은 날짜·룸·상태 필터 표(날짜·시간·룸·고객·연락처·시간수·금액·결제여부·상태). '이용권'은 정액 이용권(10시간권 등) 구매자별 잔여 시간과 사용 이력을 보여주고, 예약 때 이용권을 고르면 잔여에서 차감해. '설정'은 룸 정보·시간당 요금·피크 시간대·취소 규정·관리자 PIN을 관리해.\nDB는 useCollection을 써. rooms는 name:string, capacity:number, hourlyRate:number, openFrom:string, openTo:string, active:boolean. bookings는 roomId:string, date:string, startHour:number, hours:number, customerName:string, phone:string, amount:number, passId:string, status:string(예약·이용중·완료·취소·노쇼), paid:boolean, memo:string. passes는 customerName:string, phone:string, totalHours:number, usedHours:number, purchasedAt:string, expiresAt:string, price:number. settings는 peakFrom:number, peakRate:number, cancelFreeHours:number, adminPin:string.\n요금 = 시간수 × 그 룸의 hourlyRate이고, 시작 시간이 피크(기본 18시) 이후면 시간당 요금에 피크 배율(기본 1.3)을 곱해 원 단위로 반올림해. 이용권을 쓰면 요금은 0으로 두고 잔여 시간에서 시간수만큼 차감하며, 잔여가 부족하면 저장을 막고 '잔여 2시간인데 3시간을 예약합니다'를 보여줘. 같은 룸의 시간대가 겹치면 저장하지 않아. 취소는 시작 N시간 전까지 무료(환불 표시), 그 뒤에는 '취소 불가'로 상태만 바꿔.\nseed: 룸 4개(A룸 4인 8,000원, B룸 6인 12,000원, C 연습실 3인 10,000원, D 파티룸 10인 25,000원, 운영 09:00~23:00), 예약 16건(2026-12-15~12-18, 상태 골고루), 이용권 3명(김도현 10시간 중 4시간 사용, 이서아 20시간 중 17시간 사용, 박지훈 10시간 중 10시간 사용), 고객명은 실제처럼.\n타임테이블은 날짜 이동 버튼과 룸 필터를 두고, 모바일에서는 룸 1개씩 보여주는 셀렉트로 바꿔. 예약 목록 검색은 고객명·연락처, 정렬은 시작 시간·금액. 오늘 예약 건수·가동률(예약 시간 ÷ 운영 시간)·매출을 카드 3개로 보여줘. CSV 내보내기는 예약 목록을 날짜·룸·시간·고객·금액·결제여부로, 인쇄는 이용 확인증(A4 절반, 룸·일시·시간수·금액·유의사항)을 @media print로 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 청록 #0F5B5B 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "숨고 매장관리 · 공간 대관",
+    "market": "400,000~590,000원 (예약형 웹프로그램)",
+    "why": "스터디룸·연습실은 홈인스튜디오가 명시한 업종. 시간 단위 가용성 관리가 유료 기능."
+   }
+  },
+  {
+   "id": "academy-tuition-desk",
+   "category": "learn",
+   "title": "학원 수강생·교습비 관리",
+   "desc": "반 편성, 출결, 월 교습비 청구·수납까지 학원 운영 한 바퀴",
+   "badge": "크몽 인기",
+   "icon": "🎓",
+   "kind": "list",
+   "collections": [
+    "students",
+    "classes",
+    "attendance",
+    "payments"
+   ],
+   "prompt": "소규모 학원·교습소(재원생 60~120명)의 운영 앱을 만들어줘. 원장이 수납과 출결을 보고, 강사가 출결을 입력한다.\n화면은 5개야. '대시보드'는 재원생 수·이번 달 청구액·수납액·미납액 카드와 반별 출석률 막대 차트를 보여줘. '수강생'은 이름·학교·학년·보호자 연락처·반·등록일·상태 표이고 반·상태 필터와 이름 검색, 상세에서는 출결 요약(출석률)과 납부 이력을 보여줘. '출결'은 날짜와 반을 고르면 그 반 학생 명단이 나오고 출석·지각·결석·보강을 한 번에 체크하는 화면이야. '교습비'는 월별로 학생별 청구 금액·납부일·수단·상태를 관리하고 미납만 모아 보는 필터와 고지서 인쇄가 있어. '설정'은 반 정보·교습비·형제 할인율·관리자 PIN을 관리해.\nDB는 useCollection을 써. students는 name:string, school:string, grade:string, guardianName:string, guardianPhone:string, classId:string, joinedAt:string, status:string(재원·휴원·퇴원), memo:string. classes는 name:string, subject:string, teacher:string, schedule:배열(['화·목 17:00']), monthlyFee:number, capacity:number. attendance는 studentId:string, date:string, status:string(출석·지각·결석·보강), note:string. payments는 studentId:string, month:string(2026-12), amount:number, paidAt:string, method:string(카드·현금·계좌이체), status:string(청구·납부·미납·부분납).\n규칙: 월 교습비는 반의 monthlyFee를 기본으로 하고 형제가 둘 이상이면 두 번째부터 할인율(기본 10%)을 적용해. 출석률 = 출석 ÷ (전체 수업일 − 보강)로 계산해 소수 첫째 자리까지. 같은 학생·같은 날짜에 출결이 이미 있으면 새로 만들지 말고 수정하게 해. 미납은 납부일이 지난 '청구' 상태로, 이번 달 청구 합계와 수납 합계, 미납 합계를 카드로 보여줘. 반 정원을 넘겨 배정하면 경고만 하고 저장은 허용해.\nseed: 반 4개(중2 수학 심화 화·목 17:00 320,000원, 중3 영어 독해 월·수·금 19:00 350,000원, 고1 국어 논술 토 10:00 380,000원, 초6 수학 기초 화·목 15:00 280,000원), 수강생 14명(김하윤·이준서·박서연·최도윤·정하은·한예준·오지호·윤서아·배수민·문채원·임지안·서준혁·노아린·조민규), 2026-12-01~12-14 출결 40건, 12월 청구 14건(납부 9·미납 5).\n목록은 이름·학교 검색, 반·상태 필터, 이름·등록일 정렬을 넣어. 출결 화면은 키보드로 빠르게 넘어가게 하고 저장 후 '12월 14일 출결을 저장했습니다' 토스트를 띄워. CSV 내보내기는 학생 명단과 월별 수납 대장 두 가지로 제공해. 교습비 고지서 인쇄는 @media print로 학원명·수강생·반·청구월·교습비·납부기한·계좌와 '교습비는 학원법에 따라 표시된 금액이며 교재비는 별도입니다' 안내 문구를 A4에 그린 뒤 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 남색 #243B6B 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "학원·교습소 홈페이지·관리",
+    "market": "290,000~1,290,000원 (학원 전용 상품)",
+    "why": "학원은 교습비 표시 의무가 있어 교습비·출결 관리 수요가 확실. 업종별 상품이 다수."
+   }
+  },
+  {
+   "id": "gym-membership-desk",
+   "category": "work",
+   "title": "헬스·PT 회원권 데스크",
+   "desc": "회원권 잔여 횟수와 만료 임박, 출석 체크, 트레이너 배정을 한 화면에",
+   "badge": "크몽 인기",
+   "icon": "🏋️",
+   "kind": "list",
+   "collections": [
+    "members",
+    "checkins",
+    "trainers",
+    "settings"
+   ],
+   "prompt": "헬스장·필라테스·PT 스튜디오의 회원권 관리 앱을 만들어줘. 회원 150명, 트레이너 3명 규모이고 데스크에서 출석을 체크한다.\n화면은 5개야. '회원'은 이름·연락처·이용권·잔여 횟수·등록일·만료일·담당 트레이너·상태 표이고 잔여 3회 이하·만료 7일 이내 회원을 상단 배지로 강조해. '출석'은 오늘 날짜에 회원 이름을 검색해 누르면 출석이 기록되고, 이용권 종류에 따라 잔여 횟수를 차감하는 화면이야. 오늘 출석 명단과 시간이 아래에 쌓여. 'PT 배정'은 트레이너별 담당 회원과 이번 주 PT 예약 횟수를 보여줘. '매출'은 이번 달 신규·재등록 금액과 이용권별 판매 수를 카드와 막대 차트로 보여줘. '설정'은 이용권 종류·가격·정지 가능 일수·만료 알림 기준일·관리자 PIN을 관리해.\nDB는 useCollection을 써. members는 name:string, phone:string, planName:string, totalSessions:number, usedSessions:number, startedAt:string, expiresAt:string, trainerId:string, status:string(이용중·정지·만료·퇴회), memo:string. checkins는 memberId:string, at:string(YYYY-MM-DD HH:MM), type:string(자유이용·PT·수업), note:string. trainers는 name:string, specialty:string, phone:string, active:boolean. settings는 plans:배열([{name, price, sessions, months}]), freezeLimitDays:number, renewRemindDays:number, adminPin:string.\n잔여 = totalSessions − usedSessions, 만료까지 남은 일수 = expiresAt − 오늘. PT 출석이면 usedSessions를 1 차감하고 자유이용이면 차감하지 않아. 잔여가 0이거나 만료일이 지난 회원은 출석 체크 시 '재등록이 필요합니다' 안내를 띄우고 기록은 남겨. 정지하면 정지 일수만큼 expiresAt을 뒤로 미루고 사유를 memo에 남겨. 이번 달 매출은 이번 달 시작한 회원의 이용권 가격 합계로 계산하고, 만료 7일 전 회원 목록을 별도 카드로 보여줘.\nseed: 회원 16명(김태윤·이서진·박하람·정우성·최유나·한지민·오현석·윤채원·배준영·문가온·임도현·서예린·노승우·조하린·신재원·권미소), 이용권 4종(1개월 자유 89,000원, 3개월 자유 240,000원, PT 10회 550,000원, PT 20회 990,000원), 트레이너 3명(정현우·김보라·이승민), 오늘 출석 8건, 지난 2주 출석 30건, 잔여 3회 이하 3명·만료 임박 2명 포함.\n회원 목록은 이름·연락처 검색, 상태·트레이너·이용권 필터, 잔여·만료일 정렬을 넣어. 출석 화면은 검색창에 이름 두 글자만 쳐도 후보가 뜨고, 클릭 한 번에 기록되게 해. CSV 내보내기는 회원 명단(잔여·만료 포함)과 기간별 출석 대장을 제공해. 만료 알림용 문자 문구를 복사하는 버튼을 두고 'OOO님 이용권이 12월 22일 만료됩니다' 형태로 만들어 줘.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 올리브 #4A5A2A 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "필라테스·PT 매장관리",
+    "market": "평균 420,000원 ~ 590,000원",
+    "why": "필라테스·요가·PT는 예약·회원권 관리가 필수인 업종으로 상세 페이지에 반복 등장."
+   }
+  },
+  {
+   "id": "rental-contract-billing",
+   "category": "work",
+   "title": "렌탈 계약·정기 방문 청구",
+   "desc": "정수기·렌탈 계약의 회차, 다음 방문일, 월 청구와 미납을 관리",
+   "badge": "크몽 인기",
+   "icon": "🔁",
+   "kind": "table",
+   "collections": [
+    "contracts",
+    "visits",
+    "customers",
+    "settings"
+   ],
+   "prompt": "정수기·공기청정기·안마의자 같은 렌탈 계약을 관리하는 앱을 만들어줘. 계약 80건 규모이고, 기사가 정기 방문을 처리하며 사무실에서 월 청구를 낸다.\n화면은 5개야. '계약'은 고객명·제품·월 요금·총 회차·납부 회차·시작일·방문 주기·상태 표이고 '이번 달 청구 대상', '미납 2회 이상', '해지 예정' 필터가 있어. '방문 일정'은 이번 달 방문 예정일을 날짜순으로 보여주고 방문 완료 체크와 메모를 남길 수 있어. '청구'는 월별 청구서 목록(고객·금액·납부일·상태)과 이번 달 합계를 보여주고 청구서를 인쇄해. '고객'은 연락처·주소·설치 제품·상담 메모를 보여줘. '설정'은 방문 주기 옵션·청구일·관리자 PIN을 관리해.\nDB는 useCollection을 써. contracts는 customerId:string, productName:string, modelName:string, monthlyFee:number, totalMonths:number, paidMonths:number, startedAt:string, visitCycleDays:number, nextVisitAt:string, status:string(유지·일시정지·해지예정·해지), memo:string. visits는 contractId:string, scheduledAt:string, doneAt:string, type:string(설치·점검·필터교체·회수), staff:string, note:string. customers는 name:string, phone:string, address:string, installedAt:string, memo:string. settings는 billingDay:number, visitCycles:배열([30,60,90]), adminPin:string.\n규칙: 다음 방문일 = 마지막 방문일 + visitCycleDays(없으면 시작일 + 주기), 방문 완료로 표시하면 다음 방문일을 자동으로 갱신해. 이번 달 청구액 = 유지 계약의 monthlyFee 합계이고, 납부 회차가 총 회차에 도달한 계약은 '만기'로 표시해. 미납은 청구 후 청구일+N일이 지나도 납부가 없을 때로 계산해 목록 상단에 모아. 해지 예정 계약은 남은 회차와 위약금 안내 문구를 보여줘. 계약 상태 분포와 월별 청구·수납 금액을 카드 4개와 막대 차트로 보여줘.\nseed: 고객 12명(김영숙·이정희·박상철·최은영·정민수·한경자·오세라·윤태식·배정은·문혜진·임창수·서미경), 계약 16건(정수기·공기청정기·비데·안마의자, 월 17,900~59,000원, 36/48/60회차, 유지 13·해지예정 2·일시정지 1), 방문 14건(2026-12-01~12-28 예정/완료), 그중 3건은 납부 회차가 청구보다 2회 뒤처지게.\n계약 목록은 고객명·제품 검색, 상태·방문 주기 필터, 다음 방문일·월 요금 정렬을 넣어. 방문 일정은 지난 방문과 예정 방문을 구분해 보여주고, 오늘 방문 건수를 상단에 표시해. CSV 내보내기는 계약 목록과 월 청구 대장을 제공해. 청구서 인쇄는 @media print로 회사명·고객·제품·청구월·금액·납부계좌·문의처를 A4에 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 적갈 #7A3E2F 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "렌탈·방문 관리 시스템",
+    "market": "330,000~1,000,000원 (정기 방문·청구)",
+    "why": "코어디웹 예시 시스템에 '렌탈 견적·정기 방문·청구'가 실제 판매 범위로 명시."
+   }
+  },
+  {
+   "id": "field-service-dispatch",
+   "category": "work",
+   "title": "방문 서비스 배차·완료 보고",
+   "desc": "접수된 방문 요청을 기사에게 배차하고 완료·추가금까지 정리하는 보드",
+   "badge": "크몽 인기",
+   "icon": "🧰",
+   "kind": "kanban",
+   "collections": [
+    "requests",
+    "technicians",
+    "visits",
+    "settings"
+   ],
+   "prompt": "세차·에어컨 청소·AS·방문 수리처럼 기사가 고객 집으로 가는 서비스의 배차 앱을 만들어줘. 기사 5명, 하루 접수 15~30건 규모다.\n화면은 5개야. '접수 보드'는 신규·배차·방문중·완료·취소 5칸 칸반이고 카드에 고객명·주소 구·서비스·희망 시간·금액이 보여. 카드를 옮기면 상태가 바뀌고 배차 칸으로 옮길 때 기사 선택을 물어. '기사 일정'은 기사별로 오늘 배차된 건을 시간순으로 보여주고 이동 순서를 볼 수 있어. '완료 보고'는 방문 결과(완료·부분완료·재방문 필요)·추가금·현장 메모를 남기는 폼이야. '정산'은 기사별 완료 건수와 매출, 추가금 합계를 보여줘. '설정'은 서비스 종류·기본 요금·권역·관리자 PIN을 관리해.\nDB는 useCollection을 써. requests는 customerName:string, phone:string, address:string, district:string(서초구·강남구 등), serviceType:string, requestedAt:string, preferredAt:string, status:string(신규·배차·방문중·완료·취소), technicianId:string, basePrice:number, memo:string. technicians는 name:string, phone:string, area:배열, active:boolean, color:string. visits는 requestId:string, technicianId:string, startedAt:string, finishedAt:string, result:string, extraCharge:number, note:string. settings는 services:배열([{name, price, minutes}]), districts:배열, adminPin:string.\n규칙: 배차할 때 같은 구를 담당하는 기사를 먼저 추천하고, 그 기사의 오늘 배차 건수를 옆에 표시해. 희망 시간이 지난 미완료 건은 카드에 '지연' 배지를 달아 맨 위로 올려. 완료 보고를 저장하면 requests 상태를 완료로 바꾸고 visits에 기록을 남겨. 최종 청구액 = 기본 요금 + 추가금이고, 기사 정산액은 완료 건의 기본 요금 합계 × 정산율(설정, 기본 70%) + 추가금 전액이야. 오늘 접수·완료·지연 건수와 기사별 완료 건수를 카드와 막대 차트로 보여줘.\nseed: 기사 4명(김상현·이동혁·박정우·최민석, 담당 구역 서초·강남·송파·동작), 요청 18건(2026-12-14~12-15, 상태 신규 4·배차 5·방문중 2·완료 6·취소 1, 기본 요금 80,000~250,000원), 서비스는 '에어컨 분해세척'·'입주 청소'·'보일러 점검'·'정수기 교체', 주소는 '서초구 방배로 12길 8' 같은 실제 형태.\n칸반은 드래그 없이도 카드의 상태 셀렉트로 옮길 수 있게 해(터치 환경 고려). 기사 일정은 날짜 이동과 기사 필터를 두고 시간순으로. CSV 내보내기는 기간 내 요청을 접수일·고객·구·서비스·기사·금액·상태로, 기사 정산표를 기사·완료건·기본요금·추가금·정산액으로 내보내. 정산서 인쇄는 @media print로 기사명·기간·건별 내역·합계·지급일을 A4에 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 주황 갈색 #A2541E 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "출장·AS·방문 서비스 관리",
+    "market": "330,000~1,100,000원",
+    "why": "예약·배차·완료 보고·정산은 업무 웹 시스템 상세 페이지의 표준 구성."
+   }
+  },
+  {
+   "id": "interior-site-ops",
+   "category": "work",
+   "title": "인테리어 현장·공정 관리",
+   "desc": "현장별 공정 진행률, 자재 발주, 하자 접수를 한 판에서 보는 시공 관리",
+   "badge": "크몽 인기",
+   "icon": "🧱",
+   "kind": "kanban",
+   "collections": [
+    "sites",
+    "tasks",
+    "materials",
+    "issues"
+   ],
+   "prompt": "인테리어·리모델링 업체의 현장 관리 앱을 만들어줘. 동시 진행 현장 6~10곳, 현장마다 공정과 자재 발주, 하자 접수가 생긴다.\n화면은 5개야. '현장'은 현장명·고객·주소·계약금액·착공일·준공일·진행률·상태 카드 목록이고 진행률 순·준공 임박 순 정렬이 있어. '공정 보드'는 선택한 현장의 공정을 철거·설비·목공·도장·마감 5단계로 나눠 칸반으로 보여주고, 각 작업에 담당·예정일·완료 체크가 있어. '자재'는 현장별 자재 목록(품명·수량·단가·발주일·입고일)과 발주서 인쇄가 있어. '하자'는 접수일·내용·상태(접수·방문예정·보수완료)·담당을 관리해. '설정'은 공정 단계·담당자·관리자 PIN을 관리해.\nDB는 useCollection을 써. sites는 name:string, clientName:string, phone:string, address:string, contractAmount:number, startedAt:string, dueAt:string, status:string(견적·계약·시공중·준공·하자보수), memo:string. tasks는 siteId:string, phase:string, title:string, assignee:string, dueAt:string, doneAt:string, note:string. materials는 siteId:string, name:string, spec:string, qty:number, unit:string, unitPrice:number, orderedAt:string, deliveredAt:string. issues는 siteId:string, title:string, reportedAt:string, status:string(접수·방문예정·보수완료), assignee:string, note:string.\n진행률 = 완료 작업 수 ÷ 전체 작업 수(소수점 반올림)로 계산해 현장 카드에 진행 바를 그려. 준공일이 7일 이내로 남았는데 진행률이 70% 미만이면 '지연 위험' 배지를 붙여. 자재 금액 = 수량×단가이고, 현장별 자재비 합계와 계약금액 대비 자재비 비중을 보여줘(30% 초과면 경고색). 하자 미해결 건수는 현장 카드에 표시해. 현장별 공정 완료 수를 막대 차트로, 이번 달 준공 예정 현장 수를 카드로 보여줘.\nseed: 현장 6곳(방배동 아파트 32평 리모델링 계약 48,000,000원, 서초동 오피스 인테리어 21,000,000원, 잠원동 상가 15,500,000원, 반포동 아파트 38평 62,000,000원, 흑석동 빌라 18,000,000원, 사당동 카페 27,000,000원), 공정 5단계 × 현장별 4~8개 작업, 자재 20건(타일·도배지·몰딩·조명·수전), 하자 5건(도배 들뜸·타일 줄눈·문틀 틈 등).\n현장 목록은 현장명·고객명 검색과 상태 필터를 넣어. 공정 보드는 작업을 완료 체크하면 doneAt이 채워지고 진행률이 즉시 갱신되게 해. 자재 발주서 인쇄는 @media print로 현장명·발주일·거래처·품명·규격·수량·단가·금액·합계를 A4에 그리고 window.print()를 호출해. CSV 내보내기는 현장 목록과 자재 목록을 제공해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 슬레이트 #33414D 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "인테리어·시공 홈페이지·관리",
+    "market": "650,000~750,000원 (업종 포트폴리오) + 관리 시스템",
+    "why": "시공 사례·견적 문의가 핵심인 업종. 공정·자재·하자 관리는 현장 운영의 필수 기능."
+   }
+  },
+  {
+   "id": "logistics-dispatch-settle",
+   "category": "work",
+   "title": "화물 배차·운임 정산",
+   "desc": "배차 건별 운임과 기사 수수료를 계산해 정산서까지 뽑는 물류 관리",
+   "badge": "크몽 인기",
+   "icon": "🚛",
+   "kind": "table",
+   "collections": [
+    "trips",
+    "drivers",
+    "shippers",
+    "settlements"
+   ],
+   "prompt": "화물 중개·운송 업체의 배차와 정산 앱을 만들어줘. 하루 배차 20~40건, 기사 12명, 거래처 8곳 규모다.\n화면은 5개야. '배차'는 날짜별 배차 표(상차지·하차지·화물·중량·기사·운임·상태)이고 상태(배차·상차·하차·완료·취소) 필터와 상차지·기사 검색이 있어. '배차 등록'은 거래처를 고르면 단가 규칙이 적용되고, 상차·하차 주소, 화물, 중량, 기사, 운임을 입력해. '기사'는 이름·연락처·차량번호·정산 방식(건당/비율)·단가 또는 비율을 관리하고 이번 달 운행 건수와 정산 예정액을 보여줘. '정산'은 기간과 기사를 골라 운행 내역과 정산액을 계산해 정산서를 인쇄해. '거래처'는 청구 주기와 누적 운임을 보여줘.\nDB는 useCollection을 써. trips는 date:string, shipperId:string, fromAddr:string, toAddr:string, cargo:string, weightKg:number, driverId:string, fare:number, status:string(배차·상차·하차·완료·취소), memo:string. drivers는 name:string, phone:string, vehicleNo:string, rateType:string(건당·비율), rate:number, active:boolean. shippers는 name:string, manager:string, phone:string, billingCycle:string(주간·월간), ratePerKg:number, baseFare:number. settlements는 driverId:string, periodStart:string, periodEnd:string, tripCount:number, grossFare:number, fee:number, netAmount:number, paidAt:string, status:string(계산·지급완료).\n운임 = 거래처 baseFare + 중량×ratePerKg이고 등록 시 자동으로 채운 뒤 수정할 수 있게 해. 기사 정산액은 rateType이 '비율'이면 운임×rate%, '건당'이면 건수×rate야. 정산 기간의 완료 건만 집계하고 취소·배차 상태는 빼. 정산 저장 후 같은 기간을 다시 계산하면 새로 만들지 말고 기존 정산을 갱신할지 물어. 이번 달 총 운임·기사 정산액·마진(총 운임 − 정산액)과 기사별 운행 건수를 카드·막대 차트로 보여줘.\nseed: 거래처 5곳(한성물류·대양운수·서울식자재·경인철강·방배가구, 기본 60,000~120,000원 + kg당 80~150원), 기사 8명(김정한·이만수·박기범·최영식·정대호·한상우·오세진·윤병철, 5톤·11톤·카고 차량), 배차 22건(2026-12-13~12-15, 완료 14·하차 3·상차 2·배차 2·취소 1), 정산 2건(12월 1~7일, 12월 8~14일).\n배차 표는 날짜 기본값을 오늘로 하고 어제·이번 주 탭을 둬. 기사 정산은 기간 선택 시 그 기간 완료 건을 미리 보여주고 '정산 계산' 버튼으로 금액을 채워. CSV 내보내기는 배차 내역과 기사 정산 내역 두 가지로. 정산서 인쇄는 @media print로 기사명·차량·기간·건별 운행 내역·총 운임·수수료·지급액·지급일을 A4에 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 짙은 청록 #14494F 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "물류·화물 배차·정산",
+    "market": "1,000,000~3,000,000원 (업무 시스템)",
+    "why": "코어디웹이 '화물 배차·운행·정산'을 실제 판매 예시 시스템으로 제시."
+   }
+  },
+  {
+   "id": "payroll-attendance",
+   "category": "work",
+   "title": "근태·급여대장(주휴수당)",
+   "desc": "알바·직원 근무시간을 모아 주휴수당과 공제까지 계산하는 급여 대장",
+   "badge": "크몽 인기",
+   "icon": "💵",
+   "kind": "calculator",
+   "collections": [
+    "employees",
+    "shifts",
+    "payruns",
+    "settings"
+   ],
+   "prompt": "직원 3~15명 규모의 소상공인이 쓰는 근태·급여 앱을 만들어줘. 사장이 출퇴근을 입력하고 월말에 급여를 계산해 명세서를 준다.\n화면은 5개야. '이번 달'은 직원별 근무일수·총 근무시간·예상 급여를 표로 보여주고 월 이동 버튼이 있어. '근태 입력'은 날짜를 고르고 직원별 시작·종료·휴게 시간을 넣는 화면이고, 같은 날 중복 입력은 막아. '급여 계산'은 월을 고르면 직원별 기본급·주휴수당·연장수당·공제·실지급액을 계산해 표로 보여주고, 행을 눌러 수동 조정할 수 있어. '명세서'는 직원을 골라 인쇄용 급여명세서를 보여줘. '설정'은 시급 기본값·주휴 기준시간·연장 배율·4대보험 공제율·관리자 PIN을 관리해.\nDB는 useCollection을 써. employees는 name:string, hourlyRate:number, joinDate:string, type:string(정규·아르바이트), weeklyHolidayEligible:boolean, active:boolean. shifts는 employeeId:string, date:string, startTime:string, endTime:string, breakMin:number, note:string. payruns는 month:string, employeeId:string, hours:number, basePay:number, weeklyHolidayPay:number, overtimePay:number, deduction:number, netPay:number, status:string(계산·지급완료), paidAt:string. settings는 defaultHourlyRate:number, weeklyHolidayHours:number, overtimeRate:number, insuranceRate:number, adminPin:string.\n근무시간 = (종료 − 시작) − 휴게(분)을 시간 단위 소수 둘째 자리까지. 주휴수당은 주 15시간 이상 근무자에게 (주 근무시간 ÷ 40) × 8 × 시급으로 계산하되 8시간을 넘지 않게 해. 8시간을 넘는 근무는 연장으로 보고 초과분에 배율(기본 1.5)을 적용해. 공제는 4대보험료율(기본 9.4%)을 소득에서 곱해 원 단위 반올림하고, 실지급액 = 기본급 + 주휴 + 연장 − 공제. 모든 금액은 원 단위 정수로 저장하고 화면에 계산식을 접어서 보여줘('주휴 16시간 × 8/40 × 10,320원' 처럼).\nseed: 직원 5명(김서준 정규 시급 12,500원·주휴 대상, 이하늘 알바 10,320원·주휴 대상, 박지훈 알바 10,320원·주휴 미대상, 최유진 정규 15,000원, 정민호 알바 11,000원), 2026-11-25~12-14 근무 60건(9시~18시, 17시~22시, 주말 근무 섞어서, 휴게 30~60분), 11월 payruns 5건(지급완료).\n표는 직원명 검색과 유형 필터를 넣고, 근태 입력 화면은 날짜 하나에 직원 전체를 한 번에 넣을 수 있게 해. 주 15시간 미만 직원에게는 주휴수당 칸을 0으로 두고 '주 15시간 미만' 표시를 해. CSV 내보내기는 월별 급여대장(직원·근무시간·기본급·주휴·연장·공제·실지급)과 근태 상세를 제공해. 급여명세서 인쇄는 @media print로 회사명·직원명·귀속월·근무시간·지급 내역·공제 내역·실지급액·지급일을 A4에 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 청회색 #2E4A62 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "엑셀·스프레드시트 (급여대장)",
+    "market": "9,000~100,000원 (급여대장 시트) ~ 330,000원",
+    "why": "주휴수당·최저시급 반영 급여대장은 크몽 엑셀 카테고리(2,430개)의 상시 판매 품목."
+   }
+  },
+  {
+   "id": "channel-settlement",
+   "category": "work",
+   "title": "배달 채널 정산·마진",
+   "desc": "배달앱·홀 매출에서 수수료와 광고비를 빼 실수령액과 마진을 계산",
+   "badge": "크몽 인기",
+   "icon": "🛵",
+   "kind": "dashboard",
+   "collections": [
+    "settlements",
+    "channels",
+    "menucosts",
+    "settings"
+   ],
+   "prompt": "배달앱 3곳과 홀을 같이 운영하는 음식점 사장님용 정산 앱을 만들어줘. 매달 채널별 정산서를 보고 실제로 남는 돈을 확인하는 게 목적이다.\n화면은 5개야. '대시보드'는 이번 달 채널별 매출·수수료·실수령액 카드와 채널 비중 도넛 차트, 지난달 대비 증감을 보여줘. '정산 입력'은 채널·기간·매출·광고비·쿠폰부담·수수료율을 넣는 폼이고 입력하면 수수료와 실수령액이 바로 계산돼. '정산 목록'은 기간·채널별 표(매출·수수료율·수수료·광고비·실수령액·상태)이고 기간·채널 필터가 있어. '메뉴 원가'는 메뉴명·판매가·원가를 관리해 채널별 마진율을 계산해. '설정'은 채널 목록·기본 수수료율·부가세율·관리자 PIN을 관리해.\nDB는 useCollection을 써. settlements는 channelId:string, periodStart:string, periodEnd:string, grossSales:number, adCost:number, couponCost:number, commissionRate:number, commission:number, netAmount:number, status:string(입력·확인·입금완료), memo:string. channels는 name:string, commissionRate:number, adRate:number, payoutDay:number, active:boolean. menucosts는 name:string, price:number, cost:number, category:string. settings는 vatIncluded:string(포함·별도), targetMarginRate:number, adminPin:string.\n계산: 수수료 = round(매출 × commissionRate/100), 실수령액 = 매출 − 수수료 − 광고비 − 쿠폰부담. 채널별 마진율은 (실수령액 − Σ(판매량 추정 원가)) ÷ 실수령액으로 계산하되, 메뉴별 판매량 데이터가 없으므로 '메뉴 원가' 화면에서 대표 메뉴 원가율을 보여주고 대시보드에는 채널 평균 원가율(설정값, 기본 35%)을 적용해 추정치임을 표시해. 부가세가 별도인 채널은 매출에서 부가세를 빼고 계산해. 목표 마진율보다 낮은 채널은 경고 배지로 표시해.\nseed: 채널 4개(배달의민족 수수료 9.8%·광고 8%, 쿠팡이츠 9.8%·광고 6%, 요기요 12.5%·광고 5%, 홀 0%·카드수수료 1.5%), 정산 12건(2026-10월~12월, 채널별 매출 1,800,000~6,400,000원), 메뉴 8개(김치찌개 9,000원 원가 3,200원, 제육볶음 11,000원 원가 4,100원, 된장찌개 9,000원 원가 2,900원, 계란말이 8,000원 원가 2,600원, 공기밥 1,000원 원가 200원, 콜라 2,000원 원가 600원, 소주 5,000원 원가 1,700원, 세트 13,000원 원가 5,400원).\n정산 목록은 기간 프리셋(이번 달·지난달·최근 3개월)과 채널 필터를 두고, 합계 행을 표 하단에 고정해. 정산 입력에서 채널을 고르면 기본 수수료율이 자동으로 들어가고 수정할 수 있게 해. CSV 내보내기는 정산 목록을 채널·기간·매출·수수료·광고비·실수령액·상태로 내보내. 정산 확인서 인쇄는 @media print로 상호·기간·채널·매출·공제 내역·실수령액·입금 예정일을 A4에 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 고동색 #8A4B22 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "배달·홀 정산",
+    "market": "330,000~800,000원 (매출·정산 대시보드)",
+    "why": "채널별 정산·수수료·실매출 비교는 외식 매장 관리 시스템의 핵심 기능."
+   }
+  },
+  {
+   "id": "franchise-daily-report",
+   "category": "work",
+   "title": "프랜차이즈 일매출 취합",
+   "desc": "지점이 매일 넣는 매출을 본사가 한 판에서 보고 로열티까지 계산",
+   "badge": "크몽 인기",
+   "icon": "🏪",
+   "kind": "dashboard",
+   "collections": [
+    "stores",
+    "reports",
+    "inspections",
+    "settings"
+   ],
+   "prompt": "지점 15곳 규모의 프랜차이즈 본사가 지점 일매출을 매일 취합하는 앱을 만들어줘. 지점장은 폰으로 3분 안에 입력하고, 본사는 이상한 지점을 바로 찾는다.\n화면은 5개야. '본사 대시보드'는 오늘 총매출·전일 대비·목표 달성률·미제출 지점 카드와 지점별 매출 막대 차트(상위 5·하위 5)를 보여줘. '일매출 입력'은 지점을 고르고 날짜·총매출·객수·카드/현금 비중·특이사항을 넣는 폼이야. 같은 지점·같은 날짜가 이미 있으면 수정으로 안내해. '지점 목록'은 지점명·지역·점주·오픈일·이번 달 매출·로열티·최근 제출일 표이고 지역·상태 필터가 있어. '점검'은 지점별 위생·서비스 점검 점수와 지적사항을 기록해. '설정'은 목표 매출·로열티율·관리자 PIN을 관리해.\nDB는 useCollection을 써. stores는 name:string, ownerName:string, region:string, phone:string, openDate:string, royaltyRate:number, status:string(영업·휴점·폐점). reports는 storeId:string, date:string, sales:number, visitors:number, cardSales:number, cashSales:number, note:string, submittedAt:string. inspections은 storeId:string, date:string, score:number, issues:string, inspector:string. settings는 monthlyTarget:number, defaultRoyaltyRate:number, adminPin:string.\n규칙: 전일 대비 = (오늘 − 전일) ÷ 전일, 목표 달성률 = 이번 달 누적 ÷ (월 목표), 로열티 = 이번 달 누적 매출 × royaltyRate/100. 카드+현금 합이 총매출과 다르면 저장 전에 차액을 알려줘. 전일 대비 ±40%를 넘는 지점은 '이상치'로 표시하고 이유 메모를 요구해. 오늘 자정까지 제출하지 않은 지점은 미제출로 집계해 오전 10시 기준 목록을 보여줘. 지점별 매출 추이를 선 그래프 대신 인라인 SVG 막대로 최근 7일치 보여줘.\nseed: 지점 12곳(방배점·서초점·반포점·잠원점·사당점·흑석점·이수점·신사점·논현점·역삼점·선릉점·삼성점), 2026-12-08~12-14 일매출 84건(지점당 7일, 매출 1,200,000~3,800,000원, 객수 60~210명), 이상치 2건(전일 대비 −45%, +52%), 점검 4건(점수 78~95).\n지점 목록은 지점명·지역 검색과 상태 필터, 이번 달 매출 정렬을 넣어. 일매출 입력은 모바일에서 숫자 키패드가 뜨게 inputMode='numeric'을 쓰고, 제출 후 '방배점 12월 14일 매출을 저장했습니다' 토스트를 띄워. CSV 내보내기는 기간·지점별 매출과 로열티 계산표를 제공해. 월 정산서 인쇄는 @media print로 본사명·지점·기간·총매출·로열티·공제·청구액을 A4에 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 진청 #1B3A57 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "프랜차이즈·다지점 관리",
+    "market": "1,000,000~3,000,000원",
+    "why": "다지점 통합·본사 취합·정산은 업무 시스템 상위 패키지의 대표 요구."
+   }
+  },
+  {
+   "id": "tax-office-intake",
+   "category": "work",
+   "title": "세무 신고 접수·서류 관리",
+   "desc": "신고 유형별 접수, 누락 서류 체크, 기한 임박 알림까지 세무사무소 데스크",
+   "badge": "크몽 인기",
+   "icon": "🗂️",
+   "kind": "kanban",
+   "collections": [
+    "filings",
+    "clients",
+    "documents",
+    "settings"
+   ],
+   "prompt": "세무사무소에서 고객사 신고 업무를 접수하고 서류를 챙기는 앱을 만들어줘. 담당 3명, 월 신고 80~150건 규모다.\n화면은 5개야. '신고 보드'는 접수·서류요청·검토·신고완료·보류 칸반이고 카드에 고객사·신고유형·기한·담당·누락서류 수가 보여. 기한이 3일 이내면 붉은 배지, 지난 건은 '기한초과'로 맨 위에 고정해. '신고 목록'은 표(고객사·유형·귀속기간·기한·담당·상태·수수료)이고 유형·상태·담당 필터와 고객사 검색이 있어. '고객사'는 상호·사업자번호·업종·과세유형·담당·진행 중 신고·수수료 합계를 보여줘. '서류'는 신고별 필요 서류 체크리스트(수령 여부·수령일·메모)야. '설정'은 사무소 정보·신고 유형별 기본 수수료·관리자 PIN을 관리해.\nDB는 useCollection을 써. clients는 name:string, bizNo:string, bizType:string, taxType:string(간이·일반·면세), ownerName:string, phone:string, assignedTo:string, status:string(진행·휴업·폐업). filings는 clientId:string, type:string(부가세·종합소득세·원천세·법인세·기장), period:string(2026년 2기), dueDate:string, status:string(접수·서류요청·검토·신고완료·보류), fee:number, assignee:string, memo:string. documents는 filingId:string, name:string, received:boolean, receivedAt:string, note:string. settings는 officeName:string, feeTable:배열([{type, fee}]), adminPin:string.\n규칙: 기한까지 남은 일수 = dueDate − 오늘로 계산해 7일 이내·3일 이내·초과 구간을 색으로 구분해. 누락 서류 수는 documents에서 received=false 개수야. 신고완료로 바꾸면 미수령 서류가 있을 때 '서류 2건이 미수령입니다. 그래도 완료 처리할까요?'를 물어. 이번 달 신고 유형별 건수와 수수료 합계, 담당자별 처리 건수를 카드·막대 차트로 보여줘. 부가세 신고 기한 기본값은 1기 4월 25일·2기 10월 25일, 원천세는 다음 달 10일로 제안해.\nseed: 고객사 12곳(가온디자인·서초철물·방배세탁·한결식당·미소치과·정다운카페·우리부동산·태양전자·늘봄학원·청솔건설·다온스튜디오·온새미로), 신고 18건(2026년 2기 부가세 8·원천세 5·종합소득세 3·법인세 2, 상태 골고루, 수수료 80,000~550,000원), 서류 40건(수령 26·미수령 14).\n보드는 카드 클릭으로 상세가 열리고 상태 셀렉트로 옮기게 해. 신고 목록은 기한 정렬을 기본으로 하고 기간·유형 필터를 둬. CSV 내보내기는 신고 목록과 고객사 목록, 접수 확인서 인쇄는 @media print로 사무소명·고객사·신고유형·귀속기간·기한·필요서류 체크리스트·담당·연락처를 A4에 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 짙은 녹색 #1F4B3A 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "세무 신고 대행 접수",
+    "market": "1,000,000~3,000,000원 (업무 시스템)",
+    "why": "코어디웹이 '세무 신고 대행 접수'를 실제 판매 예시 시스템으로 제시. 기한 관리가 핵심 가치."
+   }
+  },
+  {
+   "id": "dealer-order-portal",
+   "category": "work",
+   "title": "거래처 셀프 주문·승인",
+   "desc": "거래처가 직접 주문을 넣고 본사가 승인·출고하는 B2B 주문 포털",
+   "badge": "크몽 인기",
+   "icon": "🤝",
+   "kind": "form",
+   "collections": [
+    "orders",
+    "dealers",
+    "pricebook",
+    "settings"
+   ],
+   "prompt": "도매·식자재·부자재를 거래처에 납품하는 회사의 B2B 주문 포털을 만들어줘. 거래처 담당자가 직접 주문을 넣고, 본사가 승인해 출고한다. 거래처 40곳 규모다.\n화면은 5개야. '주문하기'는 거래처 코드를 입력해 들어가면 그 거래처 등급 단가로 상품 목록이 뜨고, 수량을 담아 주문을 넣는 화면이야. 장바구니 합계와 최소주문수량 경고, 희망 납기일을 보여줘. '승인 큐'는 본사 화면으로 신규 주문을 승인·반려하고 반려 사유를 남겨. '출고'는 승인된 주문을 출고완료로 처리하며 송장·출고일을 남겨. '거래처'는 거래처명·코드·등급·담당·여신한도·미수금을 관리해. '설정'은 주문 마감 시간·부가세율·관리자 PIN을 관리해.\nDB는 useCollection을 써. dealers는 name:string, code:string, manager:string, phone:string, grade:string(A·B·C), creditLimit:number, outstanding:number, active:boolean. orders는 dealerId:string, orderNo:string, items:배열([{sku, name, qty, unitPrice}]), subtotal:number, vat:number, total:number, requestedAt:string, dueDate:string, status:string(접수·승인·반려·출고완료), rejectReason:string, memo:string. pricebook은 grade:string, sku:string, name:string, unitPrice:number, moq:number, unit:string. settings는 cutoffTime:string, vatRate:number, companyName:string, adminPin:string.\n규칙: 상품 단가 = pricebook에서 같은 sku·거래처 등급의 단가를 찾아 적용하고 없으면 C등급 단가를 써. 최소주문수량보다 적으면 담기를 막고 '최소 10개부터 주문할 수 있습니다'를 보여줘. 주문 합계가 여신한도 − 미수금을 넘으면 경고하고 승인 단계에서 확인을 요구해. 마감 시간(기본 15:00) 이후 주문은 납기일을 익일 기준으로 제안해. 주문번호는 'D-2026-12-001' 형식. 부가세 = round(공급가액×vatRate/100).\nseed: 거래처 8곳(한솔식자재·대명유통·서초상회·방배마트·정성푸드·우리상사·미래도매·한빛유통, 등급 A 2·B 3·C 3), 단가표 15개 상품(쌀 20kg·식용유 18L·설탕 15kg·소면·김치 10kg·계란 30구·두부·콩나물·양파 20kg·대파·마늘·고춧가루 1kg·간장 18L·참기름 1.8L·소금 5kg), 주문 12건(2026-12-11~12-15, 접수 3·승인 4·출고완료 4·반려 1).\n거래처 코드는 대문자+숫자 6자리(예: HANS01)로 하고, 주문하기 화면에서 코드를 모르면 목록에서 거래처명 검색으로도 들어갈 수 있게 해. 승인 큐는 접수 시간 오래된 순으로 정렬하고 금액 큰 건을 강조해. CSV 내보내기는 주문 목록(거래처·주문번호·금액·납기·상태)과 거래처별 주문 합계를 제공해. 주문서 인쇄는 @media print로 공급사·거래처·주문번호·품목 표·공급가액·부가세·합계·납기·계좌를 A4에 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 남청 #22456B 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "거래처 포털·B2B 주문",
+    "market": "1,800,000~5,000,000원 (상위 패키지)",
+    "why": "거래처 전용 포털·주문 승인·등급 단가는 300만~500만 원 패키지에 들어가는 기능."
+   }
+  },
+  {
+   "id": "ai-inquiry-triage",
+   "category": "work",
+   "title": "문의 자동 분류·답변 인박스",
+   "desc": "키워드 규칙으로 문의를 분류하고 답변 초안을 붙이는 CS 인박스",
+   "badge": "크몽 인기",
+   "icon": "💬",
+   "kind": "list",
+   "collections": [
+    "tickets",
+    "rules",
+    "templates",
+    "settings"
+   ],
+   "prompt": "온라인 쇼핑몰·서비스 업체의 문의 인박스를 만들어줘. 하루 40~80건 문의가 들어오고, 상담원 2명이 분류와 답변 초안을 쓰는 시간을 줄이는 게 목적이다.\n화면은 5개야. '인박스'는 문의 목록(채널·고객·본문 요약·분류 배지·우선순위·상태·담당)이고 미처리 우선 정렬과 채널·분류·상태 필터가 있어. '문의 상세'는 원문, 자동 분류 결과와 근거 키워드, 답변 초안(템플릿 본문에 고객명·주문번호를 치환), 답변 완료 처리, 내부 메모를 보여줘. '분류 규칙'은 키워드·분류·우선순위·연결 템플릿을 등록하고 위에서부터 먼저 매칭되는 규칙 목록이야. '템플릿'은 카테고리별 답변 문구를 관리해. '설정'은 채널 목록·자동 분류 사용 여부·관리자 PIN을 관리해.\nDB는 useCollection을 써. tickets는 channel:string(카톡·인스타DM·이메일·게시판), customerName:string, body:string, category:string, priority:string(높음·보통·낮음), status:string(미처리·처리중·답변완료·보류), assignee:string, matchedKeyword:string, replyBody:string, answeredAt:string. rules는 keyword:string, category:string, priority:string, templateId:string, active:boolean, order:number. templates는 name:string, category:string, body:string. settings는 channels:배열, autoClassify:boolean, autoReplyThreshold:number, adminPin:string.\n자동 분류는 서버 AI가 아니라 등록한 키워드 규칙으로만 동작한다는 점을 화면 상단에 '규칙 기반 분류'라고 명시해. 새 문의를 만들거나 불러올 때 규칙을 위에서부터 검사해 첫 매칭의 분류·우선순위를 채우고 matchedKeyword를 저장해. 매칭이 없으면 '미분류'로 두고 우선순위 보통. 템플릿을 고르면 본문의 {고객명}·{주문번호}·{처리기한}을 실제 값으로 치환해 replyBody에 넣어. 카테고리별 건수, 평균 응답 시간(answeredAt − createdAt), 미처리 건수를 카드와 막대 차트로 보여줘.\nseed: 문의 14건(2026-12-14~12-15, 카톡 6·인스타 3·이메일 3·게시판 2, 배송지연 4·교환문의 3·사이즈 2·결제오류 2·칭찬 1·기타 2), 규칙 8개(배송→배송지연 높음, 교환/반품→교환문의 보통, 사이즈→사이즈 낮음, 결제/카드→결제오류 높음, 환불→환불 보통, 불량→불량 높음, 칭찬→칭찬 낮음, 기본→기타 낮음), 템플릿 5개(배송 지연 안내·교환 절차·사이즈 안내·결제 오류 확인·감사 인사).\n인박스는 본문 검색과 분류·상태 필터, 오래된 순·우선순위 정렬을 넣어. 목록 행을 누르면 상세가 오른쪽 패널로 열려(모바일에서는 전체 화면). 답변 완료로 바꾸면 answeredAt을 채우고 다음 문의로 자동 이동해. CSV 내보내기는 기간 내 문의를 채널·고객·분류·우선순위·상태·응답시간으로 내보내.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 청자 #2B4C5A 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "AI 자동화 · 챗봇 · CS",
+    "market": "269,000~900,000원 (CS 자동화·RAG 챗봇)",
+    "why": "AI 자동화 프로그램은 IT 인기 Top3. CS 자동화 챗봇 상품이 다수 판매 중."
+   }
+  },
+  {
+   "id": "data-collect-monitor",
+   "category": "tool",
+   "title": "수집 로그·경쟁사 가격 비교",
+   "desc": "수집 대상과 실행 로그를 관리하고, 받은 데이터로 가격 변동을 비교하는 표",
+   "badge": "크몽 인기",
+   "icon": "📈",
+   "kind": "table",
+   "collections": [
+    "targets",
+    "runs",
+    "snapshots",
+    "settings"
+   ],
+   "prompt": "경쟁사 가격과 자사 상품가를 비교하는 셀러용 모니터 앱을 만들어줘. 실제 크롤링은 하지 않고, 수집 대상과 실행 로그를 기록하며 받아 온 데이터를 붙여넣거나 CSV로 올려 비교한다.\n화면은 5개야. '비교표'는 상품명·자사가·경쟁사A·경쟁사B·경쟁사C·최저가·차이율 표이고 차이율 절댓값 큰 순 정렬, 상품명 검색, 분류 필터가 있어. '수집 대상'은 이름·URL·키워드·분류·활성 여부·마지막 실행일·마지막 결과를 관리해. '실행 로그'는 대상별 실행 시각·수집 건수·상태(성공·실패)·메시지를 기록하는 화면이야. '데이터 올리기'는 CSV 텍스트를 붙여넣거나 파일을 읽어 상품명·가격·판매처를 snapshots에 저장해. '설정'은 경고 기준 변동률·판매처 목록·관리자 PIN을 관리해.\nDB는 useCollection을 써. targets는 name:string, url:string, keyword:string, category:string, active:boolean, lastRunAt:string, lastStatus:string. runs는 targetId:string, startedAt:string, finishedAt:string, rowCount:number, status:string(성공·실패), message:string. snapshots는 targetId:string, productName:string, seller:string, price:number, collectedAt:string. settings는 sellers:배열(['자사','A사','B사','C사']), alertRate:number, adminPin:string.\n규칙: 화면에 '이 앱은 자동 수집을 하지 않습니다. 수집은 직접 실행하고 결과만 올려 주세요'를 명확히 적어. CSV 파싱은 첫 줄을 헤더로 읽고 상품명·가격·판매처 열을 찾아 숫자만 남겨 저장해. 비교표는 최신 collectedAt 기준 상품별 판매처 가격을 모아 만들고, 최저가와 자사가 차이율 = (자사가 − 최저가) ÷ 최저가 × 100으로 계산해. 변동률이 설정값(기본 5%)을 넘은 상품은 '변동' 배지와 함께 상단에 모아 보여줘. 수집 실패율과 이번 주 변동 상품 수를 카드로 보여줘.\nseed: 수집 대상 6개(자사 스마트스토어·쿠팡 A사·쿠팡 B사·11번가 C사·지마켓 D사·자사몰), 실행 로그 10건(2026-12-13~12-15, 성공 8·실패 2), 스냅샷 30건(상품 6개 × 판매처 5곳, 가격 3,900~49,000원, 상품은 '린넨 셔츠'·'코튼 에코백'·'세라믹 머그'·'우드 트레이'·'캔들 100g'·'유리 화병').\n비교표는 판매처별 가격 셀을 눌러 그 스냅샷의 수집 시각을 툴팁으로 보여줘. 데이터 올리기 화면에는 예시 CSV 형식을 코드 블록 대신 회색 박스로 보여주고 '예시 채우기' 버튼을 둬. CSV 내보내기는 비교표와 실행 로그를 각각 제공해. 표가 넓으므로 모바일에서는 상품 카드 1열로 바꾸고 판매처 가격을 줄바꿈해 보여줘.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 청록 회색 #2F5359 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "크롤링·스크래핑 · 데이터 수집",
+    "market": "50,000~350,000원 (수집·리포트 자동화)",
+    "why": "업무 자동화 4,118개 중 데이터 수집·리포트 자동화가 큰 축. 수집 결과를 보는 화면이 계속 필요."
+   }
+  },
+  {
+   "id": "event-checkin-desk",
+   "category": "community",
+   "title": "행사 사전등록·현장 체크인",
+   "desc": "정원 있는 행사의 사전등록, 참가번호 발급, 현장 체크인과 노쇼 집계",
+   "badge": "크몽 인기",
+   "icon": "🎟️",
+   "kind": "form",
+   "collections": [
+    "events",
+    "registrations",
+    "checkins",
+    "settings"
+   ],
+   "prompt": "컨퍼런스·세미나·워크숍을 여는 주최자가 쓰는 등록·체크인 앱을 만들어줘. 정원 80~300명, 당일 접수 데스크 2대에서 체크인한다.\n화면은 5개야. '등록 폼'은 행사 정보(이름·일시·장소·정원·참가비)를 보여주고 이름·소속·이메일·연락처·참가 유형(사전·현장·초청)을 받아 등록증을 발급해. 제출 후 참가번호와 '참가 확인증 인쇄' 버튼을 보여줘. '참가자'는 참가번호·이름·소속·유형·결제여부·체크인 시간 표이고 이름·소속 검색, 유형·체크인 필터가 있어. '체크인'은 검색창에 이름이나 참가번호를 넣으면 후보가 뜨고 누르면 체크인 시각이 기록되는 데스크 화면이야. 이미 체크인한 사람은 '이미 체크인(10:12)'으로 표시해. '통계'는 등록 수·체크인 수·노쇼율·유형별 비중을 카드와 도넛 차트로 보여줘. '설정'은 정원·참가비·관리자 PIN을 관리해.\nDB는 useCollection을 써. events는 name:string, startsAt:string, venue:string, capacity:number, fee:number, organizer:string, status:string(모집중·마감·진행·종료). registrations는 eventId:string, ticketNo:string, name:string, org:string, email:string, phone:string, type:string(사전·현장·초청), paid:boolean, checkedInAt:string, memo:string. checkins는 registrationId:string, at:string, gate:string, by:string. settings는 defaultCapacity:number, gates:배열(['데스크1','데스크2']), adminPin:string.\n참가번호는 유형별 접두어 + 3자리(A-001 사전, W-001 현장, V-001 초청)로 자동 생성하고 중복을 막아. 정원에 도달하면 등록 폼을 '정원 마감'으로 바꾸고 대기 등록 안내를 보여줘. 체크인은 같은 사람에게 두 번 기록되지 않게 하고, 취소는 체크인 기록을 지우지 않고 별도 표시해. 노쇼율 = (등록 − 체크인) ÷ 등록으로 계산해. 체크인 1건당 1초 안에 끝나야 하므로 검색 결과를 최대 5개로 보여주고 Enter로 첫 결과를 선택하게 해.\nseed: 행사 2개('2026 콘텐츠 커머스 컨퍼런스' 2026-12-18 세종대 컨벤션홀 정원 180 참가비 30,000원, '1인 브랜드 워크숍' 2026-12-20 강남 스터디룸 정원 40 참가비 90,000원), 참가자 28명(사전 20·현장 5·초청 3, 이름·소속은 '김도연 / 브랜드랩' 같은 형태), 체크인은 첫 행사만 6건.\n참가자 목록은 이름·소속 검색과 유형·체크인 필터, 참가번호 정렬을 넣어. 등록 폼은 필수값 검증(이름·연락처)과 이메일 형식 확인을 하고, 같은 이메일로 이미 등록했으면 '이미 등록된 이메일입니다. 참가번호 A-004'를 보여줘. CSV 내보내기는 참가자 목록과 체크인 로그를 제공해. 참가 확인증 인쇄는 @media print로 행사명·일시·장소·참가번호·이름·소속·유의사항을 A5 크기 카드로 그리고 window.print()를 호출해.\n탭은 URL 없이 상태로 전환하고 현재 탭이 분명히 보이게 해. 각 탭 상단에는 오늘·이번 달 기준 요약 지표 3~4개를 실제 데이터에서 계산해 보여주고(하드코딩 금지), 목록 화면에는 검색·필터·정렬을 반드시 넣어. 결과가 없을 때와 데이터가 아예 없을 때의 문구를 구분해.\n저장은 화면에 먼저 반영하고 실패하면 원래 값으로 되돌린 뒤 토스트로 이유를 알려줘. 삭제·초기화는 앱 안 확인 모달을 거치고, 로딩은 스켈레톤, DB 오류는 '다시 시도' 버튼을 둬. 화면 어딘가에 '서버에 저장됨' 같은 저장 상태를 작게 표시해.\n데이터는 src/lib/db.ts의 useCollection만 써. 컬렉션마다 sort·order·limit과 seed를 지정하고 id·createdAt·updatedAt은 서버가 정하게 둬. 컬렉션은 위에 적은 것만 쓰고, 화면 상태값은 useState로만 둬. localStorage·sessionStorage는 쓰지 마.\n관리자 전용 화면은 4자리 PIN 잠금으로 열어(settings에 adminPin, 기본 2468). 실제 로그인 인증이 아니라 직원 실수 방지용 화면 잠금이므로 화면에 '화면 잠금'이라고 적고, 고객·거래처용 화면에는 관리자 메뉴가 아예 보이지 않게 해.\n디자인은 오프화이트 #F7F6F2 배경, 흰 표면, 잉크 #111110 본문, 보조 #6B6A64, hairline 보더 #E4E1D8, 포인트 컬러는 적갈색 #6E3B2C 하나만 써. 그림자 대신 1px 보더와 여백으로 구분하고 radius 10~12px, 숫자는 tabular-nums, 금액은 1,234,000원 형식, 폰트는 Pretendard 계열. 이모지 대신 1.5px 선 SVG 아이콘을 쓰고, 그라데이션·보라/인디고·네온글로우·3열 피처 카드·'혁신적인/올인원/스마트한/최고의/무한한 가능성' 같은 문구를 쓰지 마. 모바일(720px 이하)은 1열 카드와 하단 탭, 터치 영역 44px 이상으로 만들고 가로 스크롤이 생기지 않게 해.",
+   "kmong": {
+    "category": "행사 사전등록·QR 참가증",
+    "market": "500,000~1,500,000원",
+    "why": "코어디웹이 '학술대회 사전등록·QR 참가증'을 실제 판매 예시 시스템으로 제시."
+   }
+  }
+ ]
+}

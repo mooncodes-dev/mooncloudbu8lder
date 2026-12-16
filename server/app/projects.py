@@ -21,13 +21,20 @@ PREMIUM_PATHS = (
     ROOT / "server" / "premium_templates_50.json",
     ROOT / "data" / "premium_templates_50.json",
 )
+# 크몽 실수요 조사로 뽑은 풀스택 업무 앱 20종 (2026-12-15).
+EXTRA_PATHS = (
+    ROOT / "src" / "data" / "kmong_fullstack_templates.json",
+    ROOT / "server" / "kmong_fullstack_templates.json",
+    ROOT / "data" / "kmong_fullstack_templates.json",
+)
+TEMPLATE_PATHS = PREMIUM_PATHS + EXTRA_PATHS
 _template_cache: dict | None = None
 _template_stamp: tuple = ()
 
 
 def _stamp() -> tuple:
     out = []
-    for path in (TEMPLATES_PATH, *PREMIUM_PATHS):
+    for path in (TEMPLATES_PATH, *TEMPLATE_PATHS):
         try:
             stat = path.stat()
             out.append((str(path), stat.st_mtime_ns, stat.st_size))
@@ -73,8 +80,9 @@ def _merge(base: dict[str, Any], extra: Any, source: str) -> None:
         if isinstance(cat, dict) and cat.get("id") and cat["id"] not in cats:
             cats[cat["id"]] = {"id": cat["id"], "label": cat.get("label") or cat["id"]}
     base["categories"] = list(cats.values())
-    kinds = list(base.get("kinds") or [])
-    base["kinds"] = list(dict.fromkeys(kinds + [k for k in kinds if isinstance(k, str)]))
+    base_kinds = list(base.get("kinds") or [])
+    extra_kinds = [k for k in kinds if isinstance(k, str)]
+    base["kinds"] = list(dict.fromkeys(base_kinds + extra_kinds))
 
 
 def templates() -> dict[str, Any]:
@@ -86,7 +94,7 @@ def templates() -> dict[str, Any]:
     if not isinstance(base, dict):
         base = {"version": 1, "categories": [], "kinds": [], "templates": []}
     base.setdefault("templates", [])
-    for path in PREMIUM_PATHS:
+    for path in TEMPLATE_PATHS:
         if path.is_file():
             _merge(base, _load_json(path), path.name)
     base["count"] = len(base["templates"])
