@@ -573,7 +573,7 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
 
 
 def _responses_body(model: str, prompt_text: str, tool_defs: list[dict] | None,
-                    items: list[dict] | None) -> dict[str, Any]:
+                    items: list[dict] | None, reasoning: str | None = None) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model,
         "instructions": SYSTEM,
@@ -582,8 +582,9 @@ def _responses_body(model: str, prompt_text: str, tool_defs: list[dict] | None,
     }
     if tool_defs:
         body.update({"tools": tool_defs, "tool_choice": "auto", "parallel_tool_calls": False})
-    if settings.reasoning_effort:
-        body["reasoning"] = {"effort": settings.reasoning_effort}
+    effort = settings.reasoning_effort if reasoning is None else reasoning
+    if effort:
+        body["reasoning"] = {"effort": effort}
     return body
 
 
@@ -593,7 +594,8 @@ async def _post_responses(upstream, model: str, prompt_text: str, tool_defs: lis
 
     jarvisai.to 는 stream=true 만 받으므로 조각을 합친 뒤 Responses API 모양으로 돌려준다.
     """
-    body = _responses_body(model, prompt_text, tool_defs, items)
+    # 두 번째 업스트림(무료 중계)은 기본 추론 강도로 둔다 — max 는 10분 넘게 걸린다.
+    body = _responses_body(model, prompt_text, tool_defs, items, reasoning=settings.upstream2_reasoning)
     body["stream"] = True
     url = llm_chat.responses_endpoint(upstream.url)
     headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json",

@@ -186,6 +186,7 @@ class Settings:
     upstream2_key: str = ""
     upstream2_models: tuple[str, ...] = ()
     upstream2_mode: str = ""
+    upstream2_reasoning: str = "low"
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     max_concurrency: int = 2
@@ -240,6 +241,7 @@ class Settings:
             upstream2_models=tuple(x.strip() for x in _env("MB_UPSTREAM2_MODELS").split(",") if x.strip())
             or (("gpt-6-astra", "gpt-6.1-sol") if (_env("MB_UPSTREAM2_URL") or _env("JARVIS_BASE_URL")) else ()),
             upstream2_mode=_env("MB_UPSTREAM2_MODE", "").lower(),
+            upstream2_reasoning=_env("MB_UPSTREAM2_REASONING", "low"),
             model=_env("MB_MODEL", "gpt-6.3-astra"),
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
