@@ -359,10 +359,16 @@ def settle_tokens(job: dict, meta: dict, files: list[dict], prompt_text: str) ->
     charged_extra = 0
     note_extra = ""
     pipe_note = ""
-    if (job.get("model") or "").strip() == MULTI_AGENT:
+    if (job.get("model") or "").strip() == MULTI_AGENT and (meta.get("pipeline") or {}).get("steps"):
         from . import pipeline
 
         pipe_note = pipeline.summary_note(meta)
+    agent = meta.get("agent") or {}
+    if agent:
+        tools = [t for t in (agent.get("tools") or []) if isinstance(t, dict)]
+        names = sorted({str(t.get("name")) for t in tools if t.get("name")})
+        pipe_note = (f"부분수정 에이전트({agent.get('upstream') or '-'} · {agent.get('model') or '-'} · "
+                     f"턴 {agent.get('turns')} · 도구 {', '.join(names) or '없음'})")
     if extra:
         ok, _balance = billing.charge_credits(
             job["user_id"], extra, "generation_tokens", "job", job["id"],
@@ -514,6 +520,7 @@ async def run_job(job_id: str) -> None:
                 "title": title, "files": len(files), "buildUrl": preview_url(project["id"], project["public_key"]),
                 "versionNo": number, "ms": int((time.time() - started) * 1000), "repairs": repairs,
                 "warnings": warnings, "tools": used_tools, "provider": settings.provider,
+                **({"agent": meta.get("agent")} if meta.get("agent") else {}),
                 "usage": _slim_usage(meta.get("usage") or {}), "credits": settlement,
                 **({"fallback": fallback_note} if fallback_note else {}),
             }, ensure_ascii=False)[:12000],
@@ -568,6 +575,14 @@ async def produce(job: dict, project: dict, prompt_text: str, base_files: list[d
     mode = "create" if job["kind"] == "create" else "edit"
     prompt = job_prompt(job["id"])
     chosen = (job.get("model") or "").strip() or settings.default()
+    if settings.provider != "mock" and mode == "edit" and base_files:
+        # 부분수정(기존 파일이 있는 프로젝트) — 3단 협업 대신 실제 도구를 쓰는 코딩 에이전트 루프
+        # (성치 xingchiapi → jarvisai 폴백). 결과는 바뀐 파일 목록으로 돌아온다.
+        from . import agent_edit  # 순환 import 방지
+
+        files, meta, used, warnings = await agent_edit.run_edit_agent(
+            job, project, prompt_text, base_files, set_stage)
+        return files, meta, used, warnings
     if settings.provider != "mock" and chosen == MULTI_AGENT:
         from . import pipeline  # 순환 import 방지
 
@@ -649,10 +664,11 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
 
 
 def _responses_body(model: str, prompt_text: str, tool_defs: list[dict] | None,
-                    items: list[dict] | None, reasoning: str | None = None) -> dict[str, Any]:
+                    items: list[dict] | None, reasoning: str | None = None,
+                    instructions: str | None = None) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model,
-        "instructions": SYSTEM,
+        "instructions": instructions or SYSTEM,
         "input": items if items is not None else prompt_text,
         "timeout": max(60, int(settings.generation_timeout - 20)),
     }
@@ -664,18 +680,26 @@ def _responses_body(model: str, prompt_text: str, tool_defs: list[dict] | None,
     return body
 
 
+def response_effort(upstream) -> str:
+    """Responses 업스트림에 실어 보낼 추론 강도 — 업스트림별 설정이 우선, 없으면 전역 값."""
+    return (getattr(upstream, "reasoning", "") or settings.reasoning_effort or "").strip()
+
+
 async def _post_responses(upstream, model: str, prompt_text: str, tool_defs: list[dict] | None,
-                          items: list[dict] | None, timeout: float | None = None) -> dict:
-    """Responses API 업스트림(`jarvisai.to` 등) — httpx 로 SSE 스트리밍 호출.
+                          items: list[dict] | None, timeout: float | None = None,
+                          instructions: str | None = None) -> dict:
+    """Responses API 업스트림(`jarvisai.to`·`openminds.one`·성치 등) — httpx 로 SSE 스트리밍 호출.
 
     jarvisai.to 는 stream=true 만 받으므로 조각을 합친 뒤 Responses API 모양으로 돌려준다.
+    추론 강도는 업스트림별 설정(Upstream.reasoning)을 쓴다 — 무료 중계는 max 면 10분 넘게 걸린다.
+    성치처럼 클라이언트를 구분하는 곳은 Upstream.headers(Codex UA·originator)를 함께 보낸다.
     """
-    # 두 번째 업스트림(무료 중계)은 기본 추론 강도로 둔다 — max 는 10분 넘게 걸린다.
-    body = _responses_body(model, prompt_text, tool_defs, items, reasoning=settings.upstream2_reasoning)
+    effort = response_effort(upstream)
+    body = _responses_body(model, prompt_text, tool_defs, items, reasoning=effort, instructions=instructions)
     body["stream"] = True
     url = llm_chat.responses_endpoint(upstream.url)
     headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json",
-               "Accept": "text/event-stream"}
+               "Accept": "text/event-stream", **{k: v for k, v in (upstream.headers or ())}}
     parts: list[str] = []
     calls: dict[str, dict] = {}
     final: dict = {}
@@ -752,7 +776,8 @@ async def _post_responses(upstream, model: str, prompt_text: str, tool_defs: lis
 
 
 async def _post_chat(upstream, model: str, prompt_text: str, tool_defs: list[dict] | None,
-                     items: list[dict] | None, timeout: float | None = None) -> dict:
+                     items: list[dict] | None, timeout: float | None = None,
+                     instructions: str | None = None) -> dict:
     """Chat Completions 업스트림(`new.xinjianya.top` 등) — curl_cffi 로 Cloudflare 통과.
 
     경로는 항상 `/v1/chat/completions` 하나만 쓴다(업스트림 운영자 공지: 다른 경로 호출은 IP 차단).
@@ -760,7 +785,7 @@ async def _post_chat(upstream, model: str, prompt_text: str, tool_defs: list[dic
     url = llm_chat.chat_endpoint(upstream.url)
     effort = upstream.reasoning or ("low" if "moonshotai/" in model else "")
     body = llm_chat.build_chat_body(
-        model=model, instructions=SYSTEM,
+        model=model, instructions=instructions or SYSTEM,
         input_value=items if items is not None else prompt_text,
         tool_defs=tool_defs, max_tokens=settings.gateway_max_tokens, reasoning_effort=effort)
 

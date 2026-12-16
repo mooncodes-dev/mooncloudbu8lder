@@ -6,11 +6,14 @@
      — 파일 목록·app_db 컬렉션·팔레트·인터페이스 계약을 JSON 으로 설계
   2) 백엔드/데이터(`nvidia/nemotron-3-ultra-550b-a55b`)
      — 타입, useCollection 훅/상태, CRUD·비즈니스 로직 파일
-  3) 프런트엔드 UI(`gemini-3.5-flash` → `minimaxai/minimax-m3.1-flash` → `nvidia/nemotron-3-ultra-550b-a55b`)
+  3) 프런트엔드 UI(`gpt-6.1-sol` — jarvisai.to 성공 시 그대로, 실패하면 openminds.one,
+     그다음 `minimaxai/minimax-m3.1-flash`, 마지막 `nvidia/nemotron-3-ultra-550b-a55b`)
      — 화면·컴포넌트·스타일 파일
 
 각 단계 모델은 `MIN_AVAILABLE` 목록 중 설정에 실제로 올라온 것만 쓴다(없으면 다음 후보).
 프런트 순서는 `MB_PIPELINE_FRONTEND_MODELS`(쉼표 구분)로 덮어쓸 수 있다.
+`gpt-6.1-sol` 처럼 같은 모델 이름이 두 업스트림(jarvisai.to → openminds.one)에 있으면
+그 두 곳을 업스트림 순서대로 이어서 시도한다.
 빌드·수리는 기존 self-heal 이 하고, 수리 모델은 총괄 모델을 쓴다.
 """
 from __future__ import annotations
@@ -33,14 +36,21 @@ from .generation import (
 MULTI = "multi-agent-team"
 ARCHITECT_MODELS = ("gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b")
 BACKEND_MODELS = ("nvidia/nemotron-3-ultra-550b-a55b", "gpt-6-astra", "gemini-3.5-flash")
-FRONTEND_MODELS = ("gemini-3.5-flash", "minimaxai/minimax-m3.1-flash",
+FRONTEND_MODELS = ("gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
                    "nvidia/nemotron-3-ultra-550b-a55b")
 FAST_ARCHITECT_TIMEOUT = 180.0   # 총괄 1순위(jarvis)는 빨리 포기하고 nemotron 으로
-FAST_FRONTEND_TIMEOUT = 200.0    # 프런트 1순위가 막혀도 빨리 다음 후보로
+# gpt-6.1-sol(추론 low)이 설계서·백엔드 인터페이스를 읽고 7~11개 UI 파일을 쓰는 데
+# 실측 100~250초가 걸린다 — 200초에서 끊으면 좋은 결과를 버리므로 후보별 상한을 넉넉히 둔다.
+FRONTEND_TIMEOUT = 300.0
 
 
 def step_timeout() -> float:
     return float(getattr(settings, "pipeline_step_timeout", 240) or 240)
+
+
+def frontend_timeout() -> float:
+    """프런트 후보 한 곳당 상한 — 환경변수(MB_PIPELINE_FRONTEND_TIMEOUT)가 있으면 그 값을 쓴다."""
+    return float(getattr(settings, "pipeline_frontend_timeout", 0) or FRONTEND_TIMEOUT)
 
 
 def frontend_models() -> tuple[str, ...]:
@@ -213,6 +223,9 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
     set_stage("parsing", "프런트엔드 UI 구현 중")
     frontend_chain = frontend_models()
     frontend_model = pick(frontend_chain)
+    # 실제로 설정에 올라온 후보만 — 같은 이름(gpt-6.1-sol)은 jarvisai.to → openminds.one 순서로
+    # call_model 이 알아서 이어서 시도한다.
+    available_chain = [m for m in frontend_chain if m in _available()] or [frontend_model]
     interface_hint = "\n".join(
         f"- {f['path']}: " + ", ".join(sorted(set(re.findall(r"export\s+(?:default\s+)?(?:function|const|type|interface)\s+(\w+)",
                                                      f.get("content") or ""))))[:200]
@@ -229,16 +242,8 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
         "`src/lib/db.ts` 도 만들지 마세요. 스타일은 `src/index.css` 의 CSS 변수·클래스를 쓰고 라이브러리 없이 인라인 SVG 로 그립니다. "
         "파일 블록만 출력합니다."
     )
-    try:
-        frontend_files, frontend_used = await _files_of_step(frontend_prompt, [frontend_model], None,
-                                                             project, usage, used, timeout=FAST_FRONTEND_TIMEOUT)
-    except GenerationError as exc:
-        others = [m for m in frontend_chain if m in _available() and m != frontend_model]
-        print(f"[pipeline] 프런트 {frontend_model} 실패({exc.code}) → {others[:3]}", flush=True)
-        if not others:
-            raise
-        frontend_files, frontend_used = await _files_of_step(frontend_prompt, others, None,
-                                                             project, usage, used)
+    frontend_files, frontend_used = await _files_of_step(frontend_prompt, available_chain, None,
+                                                         project, usage, used, timeout=frontend_timeout())
     frontend_model = frontend_used or frontend_model
     steps.append({"step": 3, "role": "frontend", "model": frontend_model, "files": len(frontend_files),
                   "tokens": usage.get("total_tokens", 0)})

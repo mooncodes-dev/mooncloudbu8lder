@@ -152,6 +152,7 @@ API: `GET /api/partner/summary` · `POST /api/partner/payout` · `GET /api/publi
 
 ```
 server/app/        config·db·security·auth·billing·projects·appdb·generation·admin·site·seed
+                   pipeline.py(3단 협업) · agent_edit.py(부분수정 코딩 에이전트)
 server/build.mjs   esbuild 번들러 (React/TSX → app.js/app.css)
 server/replay/     Mock 생성 결과(실제 빌드되는 학습 기록 앱)
 web/               SPA (index.html, app.css, app.js, pages/*.js)
@@ -159,9 +160,21 @@ runtime/           esbuild·react·react-dom·lucide shim
 data/              SQLite, builds/, work/  (배포 시 볼륨)
 ```
 
+## 생성 흐름
+
+- **새 앱**: `multi-agent-team`(기본) = 3단 협업 — 1) 총괄 `gpt-6-astra`(jarvisai) → 2) 백엔드 `nvidia/nemotron-3-ultra-550b-a55b`
+  → 3) 프런트 `gpt-6.1-sol`(jarvisai → openminds.one 폴백) → 4) esbuild + self-heal.
+  프런트 후보 순서는 `MB_PIPELINE_FRONTEND_MODELS`, 후보당 상한은 `MB_PIPELINE_FRONTEND_TIMEOUT`(기본 300초)로 바꾼다.
+- **부분수정(기존 프로젝트 후속 수정)**: `agent_edit.py` 의 도구 호출 코딩 에이전트가 맡는다.
+  모델이 `list_files`·`read_file`·`write_file`·`edit_file`·`delete_file`·`check_files`·`check_build` 를 실제로 호출하며
+  파일을 읽고 고치고 검증하는 멀티턴 Responses 루프다(파일 블록 출력 방식이 아니다).
+  업스트림은 성치(`XINGCHI_BASE_URL=https://api.xingchiapi.com/v1/responses`, Codex 클라이언트 헤더) 우선,
+  실패하면 jarvisai(`gpt-6.1-sol`)로 넘어간다. 모델·강도·턴 수는 `MB_AGENT_MODELS`·`MB_AGENT_REASONING`·`MB_AGENT_MAX_TURNS`.
+
 ## 운영 메모
 
 - **시크릿**: `MB_GATEWAY_KEY`, Stripe/Toss 키는 서버 환경변수에만 두고 클라이언트로 보내지 않는다.
+- **부분수정 에이전트 키**: `XINGCHI_API_KEY`(성치)·`JARVIS_API_KEY`(폴백)도 같은 원칙이다 — 리포지토리·이미지에 넣지 않는다.
 - **프록시 신뢰**: `MB_FORWARDED_ALLOW_IPS`(기본 127.0.0.1). 레이트리밋은 `X-Forwarded-For` 첫 IP를 쓴다.
 - **백업**: `data/moon-builder-cloud.sqlite`(WAL)와 `data/builds/`를 함께 백업한다.
 - **확장**: 생성 job 큐가 프로세스 메모리에 있으므로 수평 확장 시 Redis 큐로 바꿔야 한다. 현재는 단일 워커 전제.

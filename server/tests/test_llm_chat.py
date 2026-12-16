@@ -126,6 +126,84 @@ def test_upstreams_chain():
     assert len(Settings(gateway_url="https://x/v1/chat/completions", gateway_key="").upstreams()) == 0
 
 
+def test_upstream4_sits_after_upstream2_and_same_name_keeps_provider_order():
+    from server.app.config import Settings
+
+    s = Settings(provider="gateway",
+                 gateway_url="https://new.xinjianya.top/v1/chat/completions", gateway_key="k1",
+                 model="gemini-3.1-pro-enhanced",
+                 upstream3_url="https://integrate.api.nvidia.com/v1/chat/completions", upstream3_key="k3",
+                 upstream3_models=("minimaxai/minimax-m3.1-flash",),
+                 upstream2_url="https://jarvisai.to/v1", upstream2_key="k2",
+                 upstream2_models=("gpt-6-astra", "gpt-6.1-sol"), upstream2_reasoning="low",
+                 upstream4_url="https://openminds.one/v1", upstream4_key="k4",
+                 upstream4_models=("gpt-6.1-sol",), upstream4_reasoning="low")
+    ups = s.upstreams()
+    assert [u.url for u in ups] == ["https://new.xinjianya.top/v1/chat/completions",
+                                    "https://integrate.api.nvidia.com/v1/chat/completions",
+                                    "https://jarvisai.to/v1", "https://openminds.one/v1"]
+    # 같은 이름(gpt-6.1-sol)은 jarvisai.to 가 먼저, openminds.one 이 폴백
+    assert [u.url for u in ups if "gpt-6.1-sol" in u.models] == ["https://jarvisai.to/v1",
+                                                                  "https://openminds.one/v1"]
+    # 모델 목록·선택기에는 한 번만 나온다
+    names = [m["id"] for m in s.public()["models"]]
+    assert names.count("gpt-6.1-sol") == 1
+
+
+def test_upstream4_env_aliases(monkeypatch):
+    from server.app.config import Settings
+
+    monkeypatch.setenv("OPENMINDS_BASE_URL", "https://openminds.one/v1")
+    monkeypatch.setenv("OPENMINDS_API_KEY", "sk-openminds-test")
+    monkeypatch.delenv("MB_UPSTREAM4_URL", raising=False)
+    monkeypatch.delenv("MB_UPSTREAM4_KEY", raising=False)
+    monkeypatch.delenv("MB_UPSTREAM4_MODELS", raising=False)
+    s = Settings.from_env()
+    assert s.upstream4_url == "https://openminds.one/v1"
+    assert s.upstream4_key == "sk-openminds-test"
+    assert s.upstream4_models == ("gpt-6.1-sol",)
+
+
+def test_call_model_same_name_tries_jarvis_then_openminds(monkeypatch):
+    import asyncio
+
+    from server.app import generation
+    from server.app.config import Upstream, settings
+
+    monkeypatch.setattr(settings, "gateway_key", "")
+    monkeypatch.setattr(settings, "gateway_url", "")
+    monkeypatch.setattr(settings, "upstream3_key", "")
+    monkeypatch.setattr(settings, "upstream3_url", "")
+    monkeypatch.setattr(settings, "upstream2_url", "https://jarvisai.to/v1")
+    monkeypatch.setattr(settings, "upstream2_key", "k2")
+    monkeypatch.setattr(settings, "upstream2_models", ("gpt-6-astra", "gpt-6.1-sol"))
+    monkeypatch.setattr(settings, "upstream2_reasoning", "low")
+    monkeypatch.setattr(settings, "upstream4_url", "https://openminds.one/v1")
+    monkeypatch.setattr(settings, "upstream4_key", "k4")
+    monkeypatch.setattr(settings, "upstream4_models", ("gpt-6.1-sol",))
+    monkeypatch.setattr(settings, "upstream4_reasoning", "low")
+
+    seen = []
+
+    async def fake_responses(upstream, model, prompt_text, tool_defs, items, timeout=None):
+        seen.append({"url": upstream.url, "model": model, "effort": generation.response_effort(upstream),
+                     "timeout": timeout})
+        if upstream.url.startswith("https://jarvisai"):
+            raise generation.GenerationError("upstream", "Upstream HTTP/2 stream failed")
+        return {"output_text": "ok", "usage": {"total_tokens": 5}, "_model": model}
+
+    monkeypatch.setattr(generation, "_post_responses", fake_responses)
+    out = asyncio.run(generation.call_model("앱 만들어 줘", models=["gpt-6.1-sol"], timeout=42))
+    assert [s["url"] for s in seen] == ["https://jarvisai.to/v1", "https://openminds.one/v1"]
+    assert out["_model"] == "gpt-6.1-sol"
+    assert seen[-1]["effort"] == "low" and seen[-1]["timeout"] == 42
+    # 업스트림 자체 설정이 비면 전역 추론 강도로 돌아간다
+    monkeypatch.setattr(settings, "reasoning_effort", "high")
+    assert generation.response_effort(Upstream(url="u", key="k", mode="responses", models=())) == "high"
+    assert generation.response_effort(Upstream(url="u", key="k", mode="responses", models=(),
+                                              reasoning="low")) == "low"
+
+
 def test_error_line_normalizes():
     from server.app.generation import _error_line
     assert _error_line({"file": "src/App.tsx", "line": 68, "text": "Expected ';'"}) == "- src/App.tsx:68 Expected ';'"
@@ -217,16 +295,23 @@ def test_pipeline_frontend_chain_default_and_env_override(monkeypatch):
     from server.app.config import settings
 
     monkeypatch.setattr(settings, "pipeline_frontend_models", ())
-    assert pipeline.frontend_models() == ("gemini-3.5-flash", "minimaxai/minimax-m3.1-flash",
+    monkeypatch.setattr(settings, "pipeline_frontend_timeout", 0)
+    assert pipeline.frontend_models() == ("gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
                                          "nvidia/nemotron-3-ultra-550b-a55b")
+    assert "gemini-3.5-flash" not in pipeline.FRONTEND_MODELS
     assert "moonshotai/kimi-k3.1-pro" not in pipeline.FRONTEND_MODELS
+    assert pipeline.frontend_timeout() == pipeline.FRONTEND_TIMEOUT == 300.0
+    monkeypatch.setattr(settings, "pipeline_frontend_timeout", 240)
+    assert pipeline.frontend_timeout() == 240.0
     monkeypatch.setattr(settings, "pipeline_frontend_models", ("custom/front", "custom/backup"))
     assert pipeline.frontend_models() == ("custom/front", "custom/backup")
     monkeypatch.setenv("MB_PIPELINE_FRONTEND_MODELS", " custom/front, custom/backup , ")
     assert Settings.from_env().pipeline_frontend_models == ("custom/front", "custom/backup")
+    monkeypatch.setenv("MB_PIPELINE_FRONTEND_TIMEOUT", "260")
+    assert Settings.from_env().pipeline_frontend_timeout == 260.0
 
 
-def test_pipeline_frontend_gemini_first_fallback_reports_actual_model_and_union_repair(monkeypatch):
+def test_pipeline_frontend_sol_first_fallback_reports_actual_model_and_union_repair(monkeypatch):
     import asyncio
     import json
 
@@ -235,7 +320,7 @@ def test_pipeline_frontend_gemini_first_fallback_reports_actual_model_and_union_
 
     monkeypatch.setattr(settings, "pipeline_frontend_models", ())
     monkeypatch.setattr(pipeline, "_available", lambda: {
-        "gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b", "gemini-3.5-flash",
+        "gpt-6-astra", "gpt-6.1-sol", "nvidia/nemotron-3-ultra-550b-a55b",
         "minimaxai/minimax-m3.1-flash",
     })
     spec = {"appTitle": "물 기록", "palette": {}, "collections": [], "files": [
@@ -253,17 +338,17 @@ def test_pipeline_frontend_gemini_first_fallback_reports_actual_model_and_union_
             return {"output_text": '<file path="src/types.ts">\nexport interface WaterEntry { id: string; amount: number; }\n</file>',
                     "usage": {"total_tokens": 200}, "_model": models[0]}
         seen_models.append(models)
-        if models == ["gemini-3.5-flash"]:
-            raise generation.GenerationError("upstream_timeout", "제한 시간 초과")
+        # 프런트 체인은 한 번에 넘어온다 — 1순위 gpt-6.1-sol(jarvisai→openminds)이 실패하면
+        # call_model 이 다음 후보로 넘어간 것과 같은 결과를 내도록 minimax 를 쓴 것으로 돌려준다.
         return {"output_text": '<file path="src/App.tsx">\nconst [e, setE] = useState<WaterEntry null |>(null);\nexport default function App() { return <div>{e?.amount}</div>; }\n</file>',
-                "usage": {"total_tokens": 300}, "_model": models[0]}
+                "usage": {"total_tokens": 300}, "_model": "minimaxai/minimax-m3.1-flash"}
 
     monkeypatch.setattr(pipeline, "call_model", fake_call_model)
     files, meta, _used, _warnings = asyncio.run(pipeline.run_pipeline(
         {"id": "job_t", "kind": "create"}, {"id": "prj_t", "name": "물 기록"},
         "물 마시기 기록 앱", [], lambda *_: None))
-    assert seen_models[0] == ["gemini-3.5-flash"]
-    assert seen_models[1] == ["minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3-ultra-550b-a55b"]
+    assert seen_models == [["gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
+                            "nvidia/nemotron-3-ultra-550b-a55b"]]
     steps = meta["pipeline"]["steps"]
     assert [s["model"] for s in steps] == [
         "gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b", "minimaxai/minimax-m3.1-flash"]

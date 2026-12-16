@@ -134,7 +134,7 @@ PLAN_ORDER = ("free", "pro", "studio")
 PAID_PLANS = ("pro", "studio")
 # UI 모델 선택기에 보여 줄 이름 — 없는 모델은 id 그대로 노출한다.
 MODEL_LABELS = {
-    MULTI_AGENT: "🤝 3단 협업 (총괄·백엔드·프런트)",
+    MULTI_AGENT: "🤝 3단 협업 · 프런트 GPT-6.1 Sol",
     "nvidia/nemotron-3-ultra-550b-a55b": "Nemotron 3 Ultra 550B",
     "moonshotai/kimi-k3.1-pro": "Kimi K3.1 Pro",
     "minimaxai/minimax-m3.1-flash": "MiniMax M3.1 Flash",
@@ -162,12 +162,13 @@ RESERVED_SLUGS = {
 
 @dataclass(frozen=True)
 class Upstream:
-    """LLM 업스트림 하나 — URL·키·모양(responses|chat)·시도할 모델 순서·추론 강도."""
+    """LLM 업스트림 하나 — URL·키·모양(responses|chat)·시도할 모델 순서·추론 강도·추가 헤더."""
     url: str
     key: str
     mode: str
     models: tuple[str, ...]
     reasoning: str = ""
+    headers: tuple[tuple[str, str], ...] = ()   # 성치처럼 Codex 클라이언트 헤더를 요구하는 곳용
 
 
 @dataclass
@@ -208,10 +209,27 @@ class Settings:
     upstream3_models: tuple[str, ...] = ()
     upstream3_mode: str = ""
     upstream3_reasoning: str = ""
+    # 네 번째 업스트림(openminds.one 등, Responses API) — 같은 모델 이름을 쓰는 폴백 업스트림.
+    upstream4_url: str = ""
+    upstream4_key: str = ""
+    upstream4_models: tuple[str, ...] = ()
+    upstream4_mode: str = ""
+    upstream4_reasoning: str = "low"
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     pipeline_step_timeout: float = 240.0   # 3단 협업 단계별 상한(느린 모델은 빨리 폴백)
     pipeline_frontend_models: tuple[str, ...] = ()  # 3단 협업 프런트 모델 순서(비우면 코드 기본값)
+    pipeline_frontend_timeout: float = 0.0          # 프런트 후보 1개당 상한(0이면 코드 기본값)
+    # 부분수정(기존 프로젝트 후속 수정) 전용 코딩 에이전트 — 성치(xingchiapi) 우선, jarvisai 폴백
+    agent_url: str = ""
+    agent_key: str = ""
+    agent_models: tuple[str, ...] = ()
+    agent_reasoning: str = "low"
+    agent_user_agent: str = "codex_cli_rs/0.178.0-alpha.3 (Ubuntu 24.04; x86_64)"
+    agent_timeout: float = 240.0
+    agent_budget: float = 900.0         # 부분수정 한 건의 도구 루프 전체 시간 예산(초)
+    agent_max_turns: int = 10
+    agent_fallback_models: tuple[str, ...] = ()
     max_concurrency: int = 2
     queue_wait: float = 180.0
     node_bin: str = "node"
@@ -273,12 +291,29 @@ class Settings:
             upstream3_models=tuple(x.strip() for x in _env("MB_UPSTREAM3_MODELS").split(",") if x.strip()),
             upstream3_mode=_env("MB_UPSTREAM3_MODE", "chat").lower(),
             upstream3_reasoning=_env("MB_UPSTREAM3_REASONING", ""),
+            upstream4_url=_env("MB_UPSTREAM4_URL") or _env("OPENMINDS_BASE_URL"),
+            upstream4_key=_env("MB_UPSTREAM4_KEY") or _env("OPENMINDS_API_KEY"),
+            upstream4_models=tuple(x.strip() for x in _env("MB_UPSTREAM4_MODELS").split(",") if x.strip())
+            or (("gpt-6.1-sol",) if (_env("MB_UPSTREAM4_URL") or _env("OPENMINDS_BASE_URL")) else ()),
+            upstream4_mode=_env("MB_UPSTREAM4_MODE", "").lower(),
+            upstream4_reasoning=_env("MB_UPSTREAM4_REASONING", "low"),
             model=_env("MB_MODEL", "gpt-6.3-astra"),
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
             pipeline_step_timeout=float(_env("MB_PIPELINE_STEP_TIMEOUT", "240") or 240),
             pipeline_frontend_models=tuple(x.strip() for x in _env("MB_PIPELINE_FRONTEND_MODELS").split(",")
                                           if x.strip()),
+            pipeline_frontend_timeout=float(_env("MB_PIPELINE_FRONTEND_TIMEOUT", "0") or 0),
+            agent_url=_env("MB_AGENT_URL") or _env("XINGCHI_BASE_URL"),
+            agent_key=_env("MB_AGENT_KEY") or _env("XINGCHI_API_KEY"),
+            agent_models=tuple(x.strip() for x in _env("MB_AGENT_MODELS").split(",") if x.strip())
+            or (("gpt-6.1-sol", "gpt-6.3-astra") if (_env("MB_AGENT_URL") or _env("XINGCHI_BASE_URL")) else ()),
+            agent_reasoning=_env("MB_AGENT_REASONING", "low"),
+            agent_user_agent=_env("MB_AGENT_USER_AGENT", "codex_cli_rs/0.178.0-alpha.3 (Ubuntu 24.04; x86_64)"),
+            agent_timeout=float(_env("MB_AGENT_TIMEOUT", "240") or 240),
+            agent_budget=float(_env("MB_AGENT_BUDGET", "900") or 900),
+            agent_max_turns=_int("MB_AGENT_MAX_TURNS", 10),
+            agent_fallback_models=tuple(x.strip() for x in _env("MB_AGENT_FALLBACK_MODELS").split(",") if x.strip()),
             max_concurrency=_int("MB_MAX_CONCURRENCY", 2),
             queue_wait=float(_env("MB_QUEUE_WAIT", "180") or 180),
             node_bin=_env("MB_NODE_BIN", "node"),
@@ -358,6 +393,14 @@ class Settings:
             models = self.upstream2_models or (self.model,)
             out.append(Upstream(url=self.upstream2_url, key=self.upstream2_key, mode=mode,
                                 models=tuple(models), reasoning=self.upstream2_reasoning))
+        if self.upstream4_key and self.upstream4_url:
+            # 네 번째 업스트림(openminds.one) — 2번과 같은 모델 이름(gpt-6.1-sol)을 쓰는 폴백이라
+            # 반드시 2번 뒤에 둔다. call_model 은 같은 이름이면 이 순서대로 이어서 시도한다.
+            mode4 = self.upstream4_mode if self.upstream4_mode in ("chat", "responses") else (
+                mode_for(self.upstream4_url, "responses"))
+            models4 = self.upstream4_models or ("gpt-6.1-sol",)
+            out.append(Upstream(url=self.upstream4_url, key=self.upstream4_key, mode=mode4,
+                                models=tuple(models4), reasoning=self.upstream4_reasoning))
         return out
 
     def resolved_gateway_mode(self) -> str:
