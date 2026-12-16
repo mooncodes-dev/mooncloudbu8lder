@@ -99,7 +99,12 @@ class Settings:
     provider: str = "mock"
     gateway_url: str = "https://oracle.moonnote.top/xingchi/v1/responses"
     gateway_key: str = ""
+    # ""(자동) | "responses" | "chat" — URL 모양으로 자동 판별한다.
+    # chat 이면 /v1/chat/completions 를 curl_cffi(Chrome impersonation)로 호출한다.
+    gateway_mode: str = ""
+    gateway_max_tokens: int = 0
     model: str = "gpt-6.3-astra"
+    model_fallbacks: tuple[str, ...] = ()
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     max_concurrency: int = 2
@@ -146,6 +151,9 @@ class Settings:
             provider=_env("MB_PROVIDER", "mock").lower(),
             gateway_url=_env("MB_GATEWAY_URL", "https://oracle.moonnote.top/xingchi/v1/responses"),
             gateway_key=_env("MB_GATEWAY_KEY"),
+            gateway_mode=_env("MB_GATEWAY_MODE", "").lower(),
+            gateway_max_tokens=_int("MB_GATEWAY_MAX_TOKENS", 0),
+            model_fallbacks=tuple(x.strip() for x in _env("MB_MODEL_FALLBACKS").split(",") if x.strip()),
             model=_env("MB_MODEL", "gpt-6.3-astra"),
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
@@ -171,6 +179,24 @@ class Settings:
 
     def plan(self, plan_id: str) -> dict:
         return PLANS.get(plan_id or "free", PLANS["free"])
+
+    def model_chain(self) -> list[str]:
+        """기본 모델 → 대체 모델 순서(중복 제거)."""
+        out: list[str] = []
+        for name in (self.model, *self.model_fallbacks):
+            name = (name or "").strip()
+            if name and name not in out:
+                out.append(name)
+        return out
+
+    def resolved_gateway_mode(self) -> str:
+        """업스트림 API 모양 — MB_GATEWAY_MODE 가 없으면 URL 로 판별한다."""
+        mode = (self.gateway_mode or "").strip().lower()
+        if mode in ("chat", "responses"):
+            return mode
+        from .llm_chat import is_chat_url
+
+        return "chat" if is_chat_url(self.gateway_url) else "responses"
 
     def public(self) -> dict:
         """클라이언트에 내려도 되는 설정만."""

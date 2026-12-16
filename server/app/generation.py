@@ -21,7 +21,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import billing, db, deps, http, tools
+from . import billing, db, deps, http, llm_chat, tools
 from .config import ROOT, settings
 from .prompt import SYSTEM, build_prompt
 from ..replay import sample_app
@@ -482,6 +482,8 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
                      items: list[dict] | None = None) -> dict:
     if not settings.gateway_key:
         raise GenerationError("config", "생성 모델 키가 서버에 설정되지 않았습니다.", 500)
+    if settings.resolved_gateway_mode() == "chat":
+        return await _call_chat_model(prompt_text, tool_defs, items)
     body: dict[str, Any] = {
         "model": settings.model,
         "instructions": SYSTEM,
@@ -510,6 +512,53 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
     except ValueError as exc:
         raise GenerationError("upstream", "모델 응답을 해석하지 못했습니다.") from exc
     return data if isinstance(data, dict) else {}
+
+
+async def _call_chat_model(prompt_text: str, tool_defs: list[dict] | None,
+                           items: list[dict] | None) -> dict:
+    """Chat Completions 업스트림(`new.xinjianya.top` 등) 호출 — curl_cffi 로 Cloudflare 통과.
+
+    경로는 항상 `/v1/chat/completions` 하나만 쓴다(업스트림 운영자 공지: 다른 경로 호출은 IP 차단).
+    """
+    url = llm_chat.chat_endpoint(settings.gateway_url)
+
+    async def _post(payload: dict) -> tuple[int, str]:
+        try:
+            return await llm_chat.post_chat(url, payload, api_key=settings.gateway_key,
+                                            timeout=settings.generation_timeout)
+        except Exception as exc:  # noqa: BLE001 - curl_cffi·httpx 예외를 한 곳에서 매핑
+            name = type(exc).__name__.lower()
+            if "timeout" in name or "timeout" in str(exc).lower():
+                raise GenerationError("upstream_timeout", "모델 응답이 제한 시간을 넘겼습니다.") from exc
+            raise GenerationError("upstream", f"모델 서버에 연결하지 못했습니다: {exc}") from exc
+
+    last_status, last_text = 0, ""
+    chain = settings.model_chain() or [settings.model]
+    for index, model in enumerate(chain):
+        body = llm_chat.build_chat_body(
+            model=model, instructions=SYSTEM,
+            input_value=items if items is not None else prompt_text,
+            tool_defs=tool_defs, max_tokens=settings.gateway_max_tokens)
+        status, text = await _post(body)
+        if status == 400 and body.get("tools"):
+            # 도구(tools)를 모르는 모델·게이트웨이 — 도구 없이 한 번만 다시 시도한다.
+            print(f"[generate] chat 400 with tools ({model}), retrying without: {text[:200]}", flush=True)
+            status, text = await _post(llm_chat.strip_tools(body))
+        if status < 400:
+            try:
+                data = json.loads(text)
+            except ValueError as exc:
+                raise GenerationError("upstream", "모델 응답을 해석하지 못했습니다.") from exc
+            out = llm_chat.chat_to_responses(data if isinstance(data, dict) else {})
+            if text_of(out).strip() or function_calls(out) or index == len(chain) - 1:
+                return out
+            last_status, last_text = status, "empty response"
+        else:
+            last_status, last_text = status, text
+        print(f"[generate] chat upstream {status} ({model}): {text[:300]}", flush=True)
+    if last_status == 429:
+        raise GenerationError("busy", "지금 생성 요청이 몰려 있습니다. 잠시 뒤 다시 시도해 주세요.", 429)
+    raise GenerationError("upstream", f"모델이 응답하지 않았습니다({last_status}). {last_text[:120]}")
 
 
 def text_of(payload: dict) -> str:

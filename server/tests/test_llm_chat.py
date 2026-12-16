@@ -1,0 +1,101 @@
+"""Chat Completions 어댑터 — 요청/응답 변환과 모드 판별(네트워크 없음)."""
+from __future__ import annotations
+
+from server.app import llm_chat
+from server.app.config import Settings
+
+
+def test_is_chat_url():
+    assert llm_chat.is_chat_url("https://new.xinjianya.top/v1/chat/completions")
+    assert llm_chat.is_chat_url("https://new.xinjianya.top/v1/")
+    assert llm_chat.is_chat_url("https://api.example.com/v1?x=1")
+    assert not llm_chat.is_chat_url("https://oracle.moonnote.top/xingchi/v1/responses")
+    assert not llm_chat.is_chat_url("https://gpt-sol-gateway.onrender.com/v1/responses")
+
+
+def test_chat_endpoint_keeps_only_chat_path():
+    url = "https://new.xinjianya.top/v1"
+    assert llm_chat.chat_endpoint(url) == "https://new.xinjianya.top/v1/chat/completions"
+    full = "https://new.xinjianya.top/v1/chat/completions"
+    assert llm_chat.chat_endpoint(full) == full
+    assert llm_chat.chat_endpoint(full + "/") == full
+
+
+def test_model_chain_order_and_dedup():
+    s = Settings(model="gemini-3.1-pro", model_fallbacks=("gemini-3.5-flash", "grok-4.7", "gemini-3.1-pro"))
+    assert s.model_chain() == ["gemini-3.1-pro", "gemini-3.5-flash", "grok-4.7"]
+    assert Settings(model="m").model_chain() == ["m"]
+
+
+def test_resolved_mode_follows_url():
+    chat = Settings(gateway_url="https://new.xinjianya.top/v1/chat/completions")
+    responses = Settings(gateway_url="https://gpt-sol-gateway.onrender.com/v1/responses")
+    forced = Settings(gateway_url="https://new.xinjianya.top/v1", gateway_mode="responses")
+    assert chat.resolved_gateway_mode() == "chat"
+    assert responses.resolved_gateway_mode() == "responses"
+    assert forced.resolved_gateway_mode() == "responses"
+
+
+def test_build_chat_body_first_call():
+    body = llm_chat.build_chat_body(model="gemini-3.5-flash", instructions="SYS", input_value="앱 만들어줘",
+                                    tool_defs=[{"type": "function", "name": "calc",
+                                                "description": "계산", "parameters": {"type": "object"}}],
+                                    max_tokens=4096)
+    assert body["model"] == "gemini-3.5-flash"
+    assert body["messages"][0] == {"role": "system", "content": "SYS"}
+    assert body["messages"][1] == {"role": "user", "content": "앱 만들어줘"}
+    assert body["tools"] == [{"type": "function", "function": {
+        "name": "calc", "description": "계산", "parameters": {"type": "object"}}}]
+    assert body["tool_choice"] == "auto"
+    assert body["max_tokens"] == 4096
+    # reasoning 은 chat 업스트림으로 보내지 않는다
+    assert "reasoning" not in body
+
+
+def test_build_chat_body_no_tools_no_max():
+    body = llm_chat.build_chat_body(model="m", instructions="", input_value="hi", tool_defs=None)
+    assert body == {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
+
+
+def test_build_chat_body_tool_items():
+    items = [
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "프롬프트"}]},
+        {"type": "function_call", "call_id": "call_1", "name": "calc", "arguments": "{\"a\":1}"},
+        {"type": "function_call_output", "call_id": "call_1", "output": "{\"ok\":true}"},
+    ]
+    body = llm_chat.build_chat_body(model="m", instructions="SYS", input_value=items)
+    roles = [m["role"] for m in body["messages"]]
+    assert roles == ["system", "user", "assistant", "tool"]
+    assert body["messages"][1]["content"] == "프롬프트"
+    call = body["messages"][2]["tool_calls"][0]
+    assert call["id"] == "call_1" and call["function"]["name"] == "calc"
+    assert body["messages"][3] == {"role": "tool", "tool_call_id": "call_1", "content": "{\"ok\":true}"}
+
+
+def test_strip_tools():
+    body = {"model": "m", "messages": [], "tools": [{"type": "function"}], "tool_choice": "auto"}
+    assert llm_chat.strip_tools(body) == {"model": "m", "messages": []}
+    assert "tools" in body  # 원본은 그대로
+
+
+def test_chat_to_responses_text():
+    payload = {"choices": [{"message": {"role": "assistant", "content": "<file path=\"a\">x</file>"}}],
+               "usage": {"prompt_tokens": 3, "completion_tokens": 4}, "model": "gemini-3.5-flash"}
+    out = llm_chat.chat_to_responses(payload)
+    assert out["output_text"] == "<file path=\"a\">x</file>"
+    assert out["usage"]["completion_tokens"] == 4
+    assert "output" not in out
+
+
+def test_chat_to_responses_tool_calls():
+    payload = {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "call_9", "type": "function", "function": {"name": "web_fetch", "arguments": "{\"url\":\"u\"}"}}]}}]}
+    out = llm_chat.chat_to_responses(payload)
+    assert out["output_text"] == ""
+    assert out["output"][0] == {"type": "function_call", "call_id": "call_9", "name": "web_fetch",
+                                "arguments": "{\"url\":\"u\"}"}
+
+
+def test_chat_to_responses_empty():
+    assert llm_chat.chat_to_responses({}) == {"output_text": ""}
+    assert llm_chat.chat_to_responses({"choices": []}) == {"output_text": ""}
