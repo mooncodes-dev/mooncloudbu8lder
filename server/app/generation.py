@@ -436,6 +436,14 @@ async def run_job(job_id: str) -> None:
         files = ensure_required_files(files)
         set_stage("compiling", "esbuild로 빌드하는 중")
         ok, info = await compile_files(project["id"], files, title, project["public_key"])
+        if not ok:
+            patched, changed = fix_swapped_unions(files)
+            if changed:
+                set_stage("fixing", "모델 응답의 유니온 표기를 바로잡는 중")
+                ok2, info2 = await compile_files(project["id"], patched, title, project["public_key"])
+                if ok2:
+                    files, ok, info = patched, True, info2
+                    print(f"[generate] swapped-union 자동 수정 {changed}개 파일로 빌드 성공", flush=True)
         repairs = 0
         while not ok and repairs < 2:
             repairs += 1
@@ -448,6 +456,39 @@ async def run_job(job_id: str) -> None:
             set_stage("compiling", "다시 빌드하는 중")
             ok, info = await compile_files(project["id"], files, title, project["public_key"])
 
+        fallback_note = ""
+        if not ok:
+            # 생성 모델이 코드를 자꾸 깨뜨리면 다른 모델로 한 번 더 만든다(무료 중계 모델 대비).
+            alt = next_model(job)
+            if alt and settings.provider != "mock":
+                fallback_note = f"{job.get('model') or settings.model} → {alt}"
+                job["model"] = alt
+                db.update("jobs", job_id, {"model": alt})
+                set_stage("thinking", f"{alt} 모델로 다시 만드는 중")
+                try:
+                    files, meta, used_tools, warnings = await produce(job, project, prompt_text, base_files, set_stage)
+                except GenerationError as exc:
+                    finish_error(exc.code, exc.message, "다른 모델로도 생성하지 못했습니다.", info.get("errors"))
+                    return
+                if not files:
+                    finish_error("invalid_output", "모델이 완성된 코드를 내지 못했습니다.",
+                                 "다시 시도해 주세요. 계속되면 요청을 조금 줄여 보세요.")
+                    return
+                files = ensure_required_files(files)
+                title = title_from_files(files, project["name"])
+                set_stage("compiling", "esbuild로 빌드하는 중")
+                ok, info = await compile_files(project["id"], files, title, project["public_key"])
+                repairs = 0
+                while not ok and repairs < 2:
+                    repairs += 1
+                    set_stage("fixing", "빌드 오류를 고치는 중")
+                    error_lines = [_error_line(e) for e in (info.get("errors") or [])[:8]]
+                    fixed = await repair(job, project, files, error_lines, static_errors)
+                    if not fixed:
+                        break
+                    files = ensure_required_files(merge_files(files, fixed, []))
+                    set_stage("compiling", "다시 빌드하는 중")
+                    ok, info = await compile_files(project["id"], files, title, project["public_key"])
         if not ok:
             finish_error("compile", "코드는 생성됐지만 빌드에 실패했습니다.",
                          "요청을 조금 바꿔 다시 시도해 주세요.", info.get("errors"), files)
@@ -467,6 +508,7 @@ async def run_job(job_id: str) -> None:
                 "versionNo": number, "ms": int((time.time() - started) * 1000), "repairs": repairs,
                 "warnings": warnings, "tools": used_tools, "provider": settings.provider,
                 "usage": _slim_usage(meta.get("usage") or {}), "credits": settlement,
+                **({"fallback": fallback_note} if fallback_note else {}),
             }, ensure_ascii=False)[:12000],
         })
     except asyncio.CancelledError:
@@ -527,6 +569,20 @@ async def produce(job: dict, project: dict, prompt_text: str, base_files: list[d
         files = sample_app.build_files(prompt, mode, base_files)
         return files, {"title": sample_app.preview_meta(prompt)["title"]}, [], []
     return await produce_gateway(job, project, prompt_text, base_files, set_stage)
+
+
+def next_model(job: dict) -> str:
+    """지금 모델 다음 순서의 모델(업스트림 체인 기준). 없으면 빈 문자열."""
+    chain: list[str] = []
+    for upstream in settings.upstreams():
+        for name in upstream.models:
+            if name not in chain:
+                chain.append(name)
+    current = (job.get("model") or "").strip() or settings.model
+    if current in chain:
+        index = chain.index(current)
+        return chain[index + 1] if index + 1 < len(chain) else ""
+    return chain[0] if chain else ""
 
 
 def model_allowed(name: str) -> bool:
@@ -775,6 +831,26 @@ async def produce_gateway(job: dict, project: dict, prompt_text: str, base_files
         files = merge_files(base_files, files, deletes)
     title = title_from_files(files, project["name"])
     return files, {"title": title, "usage": payload.get("usage") or {}}, used, []
+
+
+# 일부 무료 중계 모델은 "X | null" 을 "X null |" 로 뒤집어 보낸다(실측 40/40).
+# 빌드가 깨졌을 때만 이 뒤집힘을 되돌려 한 번 더 컴파일해 본다.
+_SWAPPED_UNION = re.compile(r"([A-Za-z_$][\w$.\[\]]*)\s+null\s*\|")
+
+
+def fix_swapped_unions(files: list[dict]) -> tuple[list[dict], int]:
+    fixed = 0
+    out: list[dict] = []
+    for item in files:
+        content = item.get("content") or ""
+        if not isinstance(content, str) or "null" not in content:
+            out.append(item)
+            continue
+        new = _SWAPPED_UNION.sub(r"\1 | null", content)
+        if new != content:
+            fixed += 1
+        out.append({**item, "content": new})
+    return out, fixed
 
 
 def _error_line(item: Any) -> str:

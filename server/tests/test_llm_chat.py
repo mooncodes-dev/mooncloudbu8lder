@@ -130,3 +130,34 @@ def test_error_line_normalizes():
     from server.app.generation import _error_line
     assert _error_line({"file": "src/App.tsx", "line": 68, "text": "Expected ';'"}) == "- src/App.tsx:68 Expected ';'"
     assert _error_line("그냥 문자열") == "그냥 문자열"
+
+
+def test_fix_swapped_unions_only_touches_swapped_unions():
+    from server.app.generation import fix_swapped_unions
+
+    files = [
+        {"path": "src/App.tsx", "content": "const [e, setE] = useState<WaterEntry null |>(null);"},
+        {"path": "src/types.ts", "content": "type Maybe = string null |;\nconst ok = null | undefined;"},
+        {"path": "src/ok.ts", "content": "type Good = string | null;"},
+    ]
+    fixed, changed = fix_swapped_unions(files)
+    assert changed == 2
+    assert fixed[0]["content"] == "const [e, setE] = useState<WaterEntry | null>(null);"
+    assert fixed[1]["content"] == "type Maybe = string | null;\nconst ok = null | undefined;"
+    assert fixed[2]["content"] == "type Good = string | null;"
+
+
+def test_next_model_walks_chain(monkeypatch):
+    from server.app import generation
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "gateway_url", "https://new.xinjianya.top/v1/chat/completions")
+    monkeypatch.setattr(settings, "gateway_key", "k1")
+    monkeypatch.setattr(settings, "model", "gemini-3.1-pro-enhanced")
+    monkeypatch.setattr(settings, "model_fallbacks", ("gemini-3.1-pro",))
+    monkeypatch.setattr(settings, "upstream2_url", "https://jarvisai.to/v1")
+    monkeypatch.setattr(settings, "upstream2_key", "k2")
+    monkeypatch.setattr(settings, "upstream2_models", ("gpt-6-astra",))
+    assert generation.next_model({"model": "gemini-3.1-pro-enhanced"}) == "gemini-3.1-pro"
+    assert generation.next_model({"model": "gemini-3.1-pro"}) == "gpt-6-astra"
+    assert generation.next_model({"model": "gpt-6-astra"}) == ""
