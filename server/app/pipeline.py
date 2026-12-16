@@ -36,6 +36,10 @@ FRONTEND_MODELS = ("moonshotai/kimi-k3.1-pro", "minimaxai/minimax-m3.1-flash", "
                    "nvidia/nemotron-3-ultra-550b-a55b")
 
 
+def step_timeout() -> float:
+    return float(getattr(settings, "pipeline_step_timeout", 240) or 240)
+
+
 def _available() -> set[str]:
     return {name for upstream in settings.upstreams() for name in upstream.models}
 
@@ -97,7 +101,7 @@ async def _architect(prompt_text: str, model: str) -> tuple[dict, str, dict]:
         "backend 역할 파일은 타입·상태·데이터 로직, frontend 역할 파일은 화면·컴포넌트·스타일입니다. "
         "파일은 6~12개, 항상 src/App.tsx 와 src/main.tsx 를 포함하고, src/lib/db.ts 는 만들지 마세요(서버가 넣습니다)."
     )
-    payload = await call_model(ask, model=model)
+    payload = await call_model(ask, models=list(ARCHITECT_MODELS), timeout=step_timeout())
     text = text_of(payload)
     spec = _json_block(text)
     if not spec.get("files"):
@@ -106,9 +110,10 @@ async def _architect(prompt_text: str, model: str) -> tuple[dict, str, dict]:
     return spec, text, payload.get("usage") or {}
 
 
-async def _files_of_step(step_prompt: str, model: str, tool_defs: list[dict] | None,
+async def _files_of_step(step_prompt: str, models: list[str], tool_defs: list[dict] | None,
                          project: dict, usage_total: dict, used: list[dict]) -> list[dict]:
-    payload = await call_model(step_prompt, tool_defs=tool_defs, model=model)
+    payload = await call_model(step_prompt, tool_defs=tool_defs, models=models,
+                               timeout=step_timeout())
     _sum_usage(usage_total, payload.get("usage") or {})
     from .generation import function_calls
 
@@ -131,7 +136,8 @@ async def _files_of_step(step_prompt: str, model: str, tool_defs: list[dict] | N
                        "arguments": str(call.get("arguments") or "{}")},
                       {"type": "function_call_output", "call_id": call_id,
                        "output": json.dumps(result, ensure_ascii=False)[:6000]}]
-        payload = await call_model(step_prompt, tool_defs=tool_defs, items=items, model=model)
+        payload = await call_model(step_prompt, tool_defs=tool_defs, items=items, models=models,
+                                   timeout=step_timeout())
         _sum_usage(usage_total, payload.get("usage") or {})
     files, _deletes = parse_output(text_of(payload))
     return files
@@ -144,7 +150,7 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
     used: list[dict] = []
     steps: list[dict] = []
 
-    set_stage("thinking", "총괄 아키텍트가 구조를 설계하는 중")
+    set_stage("thinking", "총괄 설계 중")
     architect = pick(ARCHITECT_MODELS)
     spec, _raw, arch_usage = await _architect(prompt_text, architect)
     _sum_usage(usage, arch_usage)
@@ -163,7 +169,7 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
             + (f" (내보내기: {', '.join(map(str, f.get('exports') or []))})" if f.get("exports") else "")
             for f in items) or "- (설계서에 지정된 파일이 없으면 필요한 파일을 직접 정하세요)"
 
-    set_stage("tools", "백엔드 엔지니어가 타입·데이터 로직을 만드는 중")
+    set_stage("tools", "백엔드 로직 구현 중")
     backend_model = pick(BACKEND_MODELS)
     backend_prompt = (
         prompt_text +
@@ -176,13 +182,13 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
         "파일 블록만 출력합니다."
     )
     backend_files = await _files_of_step(
-        backend_prompt, backend_model,
+        backend_prompt, [m for m in BACKEND_MODELS if m in _available()] or [backend_model],
         tools.tool_defs(["lookup_docs", "app_db_schema"]) if job["kind"] != "create" else tools.tool_defs(["lookup_docs"]),
         project, usage, used)
     steps.append({"step": 2, "role": "backend", "model": backend_model, "files": len(backend_files),
                   "tokens": usage.get("total_tokens", 0)})
 
-    set_stage("parsing", "프런트엔드 엔지니어가 화면을 만드는 중")
+    set_stage("parsing", "프런트엔드 UI 구현 중")
     frontend_model = pick(FRONTEND_MODELS)
     interface_hint = "\n".join(
         f"- {f['path']}: " + ", ".join(sorted(set(re.findall(r"export\s+(?:default\s+)?(?:function|const|type|interface)\s+(\w+)",
@@ -200,7 +206,9 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
         "`src/lib/db.ts` 도 만들지 마세요. 스타일은 `src/index.css` 의 CSS 변수·클래스를 쓰고 라이브러리 없이 인라인 SVG 로 그립니다. "
         "파일 블록만 출력합니다."
     )
-    frontend_files = await _files_of_step(frontend_prompt, frontend_model, None, project, usage, used)
+    frontend_files = await _files_of_step(
+        frontend_prompt, [m for m in FRONTEND_MODELS if m in _available()] or [frontend_model],
+        None, project, usage, used)
     steps.append({"step": 3, "role": "frontend", "model": frontend_model, "files": len(frontend_files),
                   "tokens": usage.get("total_tokens", 0)})
 

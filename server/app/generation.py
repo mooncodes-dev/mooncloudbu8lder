@@ -440,7 +440,7 @@ async def run_job(job_id: str) -> None:
             set_stage("fixing", "생성 코드의 문제를 고치는 중")
         title = title_from_files(files, project["name"])
         files = ensure_required_files(files)
-        set_stage("compiling", "esbuild로 빌드하는 중")
+        set_stage("compiling", "빌드 검수 중" if (job.get("model") or "") == MULTI_AGENT else "esbuild로 빌드하는 중")
         ok, info = await compile_files(project["id"], files, title, project["public_key"])
         if not ok:
             patched, changed = fix_swapped_unions(files)
@@ -482,7 +482,7 @@ async def run_job(job_id: str) -> None:
                     return
                 files = ensure_required_files(files)
                 title = title_from_files(files, project["name"])
-                set_stage("compiling", "esbuild로 빌드하는 중")
+                set_stage("compiling", "빌드 검수 중" if (job.get("model") or "") == MULTI_AGENT else "esbuild로 빌드하는 중")
                 ok, info = await compile_files(project["id"], files, title, project["public_key"])
                 repairs = 0
                 while not ok and repairs < 2:
@@ -605,13 +605,19 @@ def model_allowed(name: str) -> bool:
 
 
 async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
-                     items: list[dict] | None = None, model: str | None = None) -> dict:
+                     items: list[dict] | None = None, model: str | None = None,
+                     models: list[str] | None = None, timeout: float | None = None) -> dict:
     """설정된 업스트림을 차례로 시도한다 — 1번(xinjianya chat) → 2번(jarvis responses).
 
     `model` 을 지정하면 그 모델을 먼저 시도하고, 실패하면 기본 체인으로 넘어간다.
     성공한 응답은 언제나 Responses API 모양(output_text/output[])으로 돌려준다.
     """
-    attempts = settings.ordered_models((model or "").strip() or settings.default())
+    if models:
+        # 단계별 모델 목록이 주어지면 그 순서만 쓴다(3단 협업의 역할별 폴백).
+        pairs = [(up, name) for up in settings.upstreams() for name in up.models]
+        attempts = [(up, name) for name in models for up, known in pairs if known == name]
+    else:
+        attempts = settings.ordered_models((model or "").strip() or settings.default())
     if not attempts:
         raise GenerationError("config", "생성 모델 키가 서버에 설정되지 않았습니다.", 500)
     last_error: GenerationError | None = None
@@ -619,9 +625,9 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
         final = index == len(attempts) - 1
         try:
             if upstream.mode == "chat":
-                out = await _post_chat(upstream, model, prompt_text, tool_defs, items)
+                out = await _post_chat(upstream, model, prompt_text, tool_defs, items, timeout)
             else:
-                out = await _post_responses(upstream, model, prompt_text, tool_defs, items)
+                out = await _post_responses(upstream, model, prompt_text, tool_defs, items, timeout)
         except GenerationError as exc:
             last_error = exc
             print(f"[generate] {upstream.mode} {model} 실패({exc.code}): {exc.message[:160]}", flush=True)
@@ -654,7 +660,7 @@ def _responses_body(model: str, prompt_text: str, tool_defs: list[dict] | None,
 
 
 async def _post_responses(upstream, model: str, prompt_text: str, tool_defs: list[dict] | None,
-                          items: list[dict] | None) -> dict:
+                          items: list[dict] | None, timeout: float | None = None) -> dict:
     """Responses API 업스트림(`jarvisai.to` 등) — httpx 로 SSE 스트리밍 호출.
 
     jarvisai.to 는 stream=true 만 받으므로 조각을 합친 뒤 Responses API 모양으로 돌려준다.
@@ -669,7 +675,8 @@ async def _post_responses(upstream, model: str, prompt_text: str, tool_defs: lis
     calls: dict[str, dict] = {}
     final: dict = {}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(settings.generation_timeout, connect=15)) as client:
+        limit = float(timeout or settings.generation_timeout)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(limit, connect=15)) as client:
             async with client.stream("POST", url, json=body, headers=headers) as response:
                 if response.status_code == 429:
                     raise GenerationError("busy", "지금 생성 요청이 몰려 있습니다. 잠시 뒤 다시 시도해 주세요.", 429)
@@ -740,7 +747,7 @@ async def _post_responses(upstream, model: str, prompt_text: str, tool_defs: lis
 
 
 async def _post_chat(upstream, model: str, prompt_text: str, tool_defs: list[dict] | None,
-                     items: list[dict] | None) -> dict:
+                     items: list[dict] | None, timeout: float | None = None) -> dict:
     """Chat Completions 업스트림(`new.xinjianya.top` 등) — curl_cffi 로 Cloudflare 통과.
 
     경로는 항상 `/v1/chat/completions` 하나만 쓴다(업스트림 운영자 공지: 다른 경로 호출은 IP 차단).
@@ -755,7 +762,7 @@ async def _post_chat(upstream, model: str, prompt_text: str, tool_defs: list[dic
     async def _send(payload: dict) -> tuple[int, str]:
         try:
             return await llm_chat.post_chat(url, payload, api_key=upstream.key,
-                                            timeout=settings.generation_timeout)
+                                            timeout=float(timeout or settings.generation_timeout))
         except Exception as exc:  # noqa: BLE001 - curl_cffi·httpx 예외를 한 곳에서 매핑
             name = type(exc).__name__.lower()
             if "timeout" in name or "timeout" in str(exc).lower():

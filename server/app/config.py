@@ -210,6 +210,7 @@ class Settings:
     upstream3_reasoning: str = ""
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
+    pipeline_step_timeout: float = 240.0   # 3단 협업 단계별 상한(느린 모델은 빨리 폴백)
     max_concurrency: int = 2
     queue_wait: float = 180.0
     node_bin: str = "node"
@@ -274,6 +275,7 @@ class Settings:
             model=_env("MB_MODEL", "gpt-6.3-astra"),
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
+            pipeline_step_timeout=float(_env("MB_PIPELINE_STEP_TIMEOUT", "240") or 240),
             max_concurrency=_int("MB_MAX_CONCURRENCY", 2),
             queue_wait=float(_env("MB_QUEUE_WAIT", "180") or 180),
             node_bin=_env("MB_NODE_BIN", "node"),
