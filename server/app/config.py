@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import secrets
 from dataclasses import dataclass, field
@@ -28,6 +29,67 @@ def _int(name: str, default: int) -> int:
 def _bool(name: str, default: bool) -> bool:
     raw = _env(name, "1" if default else "0").lower()
     return raw not in ("0", "false", "no", "off", "")
+
+
+def _headers_env(name: str) -> tuple[tuple[str, str], ...]:
+    """추가 업스트림 헤더 — JSON 오브젝트("MB_UPSTREAM5_HEADERS")로만 받는다."""
+    raw = _env(name)
+    if not raw:
+        return ()
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return ()
+    if not isinstance(data, dict):
+        return ()
+    return tuple((str(k), str(v)) for k, v in data.items())
+
+
+def _extra_upstreams() -> tuple["Upstream", ...]:
+    """5번 이후 추가 업스트림 — MB_UPSTREAM5..20_* 또는 MB_UPSTREAMS_JSON.
+
+    같은 모델 이름을 여러 제공자가 서빙하면 `Settings.upstreams()` 순서대로 차례차례 시도된다.
+    키·URL 은 환경변수로만 들어오고 코드·리포지토리에는 남기지 않는다.
+    """
+    out: list[Upstream] = []
+    for index in range(5, 21):
+        url = _env(f"MB_UPSTREAM{index}_URL")
+        key = _env(f"MB_UPSTREAM{index}_KEY")
+        if not (url and key):
+            continue
+        models = tuple(x.strip() for x in _env(f"MB_UPSTREAM{index}_MODELS").split(",") if x.strip())
+        if not models:
+            continue
+        mode = _env(f"MB_UPSTREAM{index}_MODE", "").lower()
+        if mode not in ("chat", "responses"):
+            mode = "chat" if is_chat_url(url) else "responses"
+        out.append(Upstream(url=url, key=key, mode=mode, models=models,
+                            reasoning=_env(f"MB_UPSTREAM{index}_REASONING", ""),
+                            headers=_headers_env(f"MB_UPSTREAM{index}_HEADERS")))
+    raw = _env("MB_UPSTREAMS_JSON")
+    if raw:
+        try:
+            items = json.loads(raw)
+        except ValueError:
+            items = []
+        if isinstance(items, dict):
+            items = [items]
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip()
+            key = str(item.get("key") or "").strip()
+            models = tuple(str(x).strip() for x in (item.get("models") or []) if str(x).strip())
+            if not (url and key and models):
+                continue
+            mode = str(item.get("mode") or "").strip().lower()
+            if mode not in ("chat", "responses"):
+                mode = "chat" if is_chat_url(url) else "responses"
+            headers = item.get("headers") or {}
+            hdrs = tuple((str(k), str(v)) for k, v in headers.items()) if isinstance(headers, dict) else ()
+            out.append(Upstream(url=url, key=key, mode=mode, models=models,
+                                reasoning=str(item.get("reasoning") or "").strip(), headers=hdrs))
+    return tuple(out)
 
 
 PLANS: dict[str, dict] = {
@@ -82,7 +144,20 @@ MODEL_BASE_CREDITS = {
     "gemini-3.1-pro-enhanced": 3,
     "gpt-6-astra": 3,
     "gpt-6.1-sol": 3,
+    "gpt-6.2-astra": 3,
+    "gpt-6.2-sol": 3,
     "gpt-6.3-astra": 3,
+    "gpt-6-sol": 3,
+    "deepseek-v4.1-flash": 1,
+    "glm-5.3-flash": 1,
+    "glm-5.4": 2,
+    "claude-fable-5-2": 3,
+    "claude-sonnet-5": 3,
+    "agnes-3.0-flash": 1,
+    "z-ai/glm-5.3-flash": 1,
+    "thinkingmachines/inkling-2-mini": 1,
+    "stepfun-ai/step-5-preview": 2,
+    "poolside/laguna-xs-2.1": 1,
 }
 CREDIT_DEFAULT_BASE = 2          # 목록에 없는 모델
 CREDIT_TOKEN_FREE = 4_000        # 이 토큰까지는 기본 요금에 포함
@@ -144,7 +219,20 @@ MODEL_LABELS = {
     "gemini-3.5-flash": "Gemini 3.5 Flash",
     "gpt-6-astra": "GPT-6 Astra",
     "gpt-6.1-sol": "GPT-6.1 Sol",
+    "gpt-6.2-astra": "GPT-6.2 Astra",
+    "gpt-6.2-sol": "GPT-6.2 Sol",
     "gpt-6.3-astra": "GPT-6.3 Astra",
+    "gpt-6-sol": "GPT-6 Sol",
+    "deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
+    "glm-5.3-flash": "GLM 5.3 Flash",
+    "glm-5.4": "GLM 5.4",
+    "claude-fable-5-2": "Claude Fable 5.2",
+    "claude-sonnet-5": "Claude Sonnet 5",
+    "agnes-3.0-flash": "Agnes 3.0 Flash",
+    "z-ai/glm-5.3-flash": "GLM 5.3 Flash (NIM)",
+    "thinkingmachines/inkling-2-mini": "Inkling 2 Mini",
+    "stepfun-ai/step-5-preview": "Step 5 Preview",
+    "poolside/laguna-xs-2.1": "Laguna XS 2.1",
 }
 # 파트너(추천) 프로그램 — 1단계 직접 추천만 인정한다.
 PARTNER_RATE_DEFAULT = 25
@@ -215,6 +303,9 @@ class Settings:
     upstream4_models: tuple[str, ...] = ()
     upstream4_mode: str = ""
     upstream4_reasoning: str = "low"
+    # 다섯 번째 이후 업스트림 — MB_UPSTREAM5_URL/KEY/MODELS(/MODE/REASONING/HEADERS) 또는
+    # MB_UPSTREAMS_JSON(JSON 배열)로 임의 개수를 붙인다. 비밀값은 환경변수로만 들어온다.
+    extra_upstreams: tuple[Upstream, ...] = ()
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     pipeline_step_timeout: float = 240.0   # 3단 협업 단계별 상한(느린 모델은 빨리 폴백)
@@ -300,6 +391,7 @@ class Settings:
             or (("gpt-6.1-sol",) if (_env("MB_UPSTREAM4_URL") or _env("OPENMINDS_BASE_URL")) else ()),
             upstream4_mode=_env("MB_UPSTREAM4_MODE", "").lower(),
             upstream4_reasoning=_env("MB_UPSTREAM4_REASONING", "low"),
+            extra_upstreams=_extra_upstreams(),
             model=_env("MB_MODEL", "gpt-6.3-astra"),
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
@@ -379,7 +471,8 @@ class Settings:
         return out
 
     def upstreams(self) -> list["Upstream"]:
-        """호출 순서대로 업스트림 목록 — 1번(xinjianya chat) → 2번(jarvis responses).
+        """호출 순서대로 업스트림 목록 — 1번(xinjianya chat) → 3번(NVIDIA) → 2번(jarvis)
+        → 4번(openminds) → 5번 이후 추가 업스트림(extra_upstreams).
 
         비밀값은 환경변수(Render)에서만 읽는다. 코드에 하드코딩하지 않는다.
         """
@@ -409,6 +502,15 @@ class Settings:
             models4 = self.upstream4_models or ("gpt-6.1-sol",)
             out.append(Upstream(url=self.upstream4_url, key=self.upstream4_key, mode=mode4,
                                 models=tuple(models4), reasoning=self.upstream4_reasoning))
+        seen = {(u.url, u.key, u.models) for u in out}
+        for extra in self.extra_upstreams:
+            if not (extra.url and extra.key and extra.models):
+                continue
+            ident = (extra.url, extra.key, extra.models)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            out.append(extra)
         return out
 
     def resolved_gateway_mode(self) -> str:

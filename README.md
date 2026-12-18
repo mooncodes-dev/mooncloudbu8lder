@@ -162,19 +162,25 @@ data/              SQLite, builds/, work/  (배포 시 볼륨)
 
 ## 생성 흐름
 
-- **새 앱**: `multi-agent-team`(기본) = 3단 협업 — 1) 총괄 `gpt-6-astra`(jarvisai) → 2) 백엔드 `gpt-6.1-sol`(jarvisai → openminds.one 폴백) → `minimaxai/minimax-m3.1-flash` → `gemini-3.1-pro` → `nvidia/nemotron-3-ultra-550b-a55b`
-  → 3) 프런트 `gpt-6.1-sol`(jarvisai → openminds.one 폴백) → `minimaxai/minimax-m3.1-flash` → `nvidia/nemotron-3-ultra-550b-a55b` → 4) esbuild + self-heal.
+- **새 앱**: `multi-agent-team`(기본) = 3단 협업 — 1) 총괄 `gpt-6-astra` → `gpt-6.1-sol` → `gpt-6.3-astra` → `nemotron-3-ultra` → `glm-5.4` → `deepseek-v4.1-flash` → `gemini-3.1-pro`
+  → 2) 백엔드 `gpt-6.1-sol` → `gpt-6.3-astra` → `gpt-6-astra` → `minimax-m3.1-flash` → `gemini-3.1-pro` → `nemotron-3-ultra` → `glm-5.4` → `deepseek-v4.1-flash` → `qwen4-35b-a3b` → `z-ai/glm-5.3-flash` → `claude-fable-5-2` → `claude-sonnet-5` → `gpt-6.2-astra` → `gpt-6.2-sol` → `gpt-6-sol` → `agnes-3.0-flash` → `inkling-2-mini` → `step-5-preview` → `laguna-xs-2.1`
+  → 3) 프런트 같은 계열 체인 → 4) esbuild + self-heal. 단일 제공자가 403/429/503/타임아웃으로 죽어도 다음 제공자·모델로 자동 폴백한다
+  (같은 모델 이름이 여러 업스트림에 있으면 jarvisai → openminds → kakou → … 업스트림 순서대로 시도).
   백엔드·프런트 후보 순서는 `MB_PIPELINE_BACKEND_MODELS`·`MB_PIPELINE_FRONTEND_MODELS`, 후보당 상한은 `MB_PIPELINE_BACKEND_TIMEOUT`·`MB_PIPELINE_FRONTEND_TIMEOUT`(각 기본 300초)로 바꾼다.
+- **추가 업스트림**: 5번 이후는 `MB_UPSTREAM5_URL`·`_KEY`·`_MODELS`(`_MODE`=chat|responses, `_REASONING`, `_HEADERS` JSON) 또는
+  `MB_UPSTREAMS_JSON`(JSON 배열)으로 임의 개수를 붙인다. 키는 환경변수로만 넣는다(코드·리포지토리 금지).
 - **부분수정(기존 프로젝트 후속 수정)**: `agent_edit.py` 의 도구 호출 코딩 에이전트가 맡는다.
   모델이 `list_files`·`read_file`·`write_file`·`edit_file`·`delete_file`·`check_files`·`check_build` 를 실제로 호출하며
-  파일을 읽고 고치고 검증하는 멀티턴 Responses 루프다(파일 블록 출력 방식이 아니다).
+  파일을 읽고 고치고 검증하는 멀티턴 도구 호출 루프다(파일 블록 출력 방식이 아니다).
   업스트림은 성치(`XINGCHI_BASE_URL=https://api.xingchiapi.com/v1/responses`, Codex 클라이언트 헤더) 우선,
-  실패하면 jarvisai(`gpt-6.1-sol`)로 넘어간다. 모델·강도·턴 수는 `MB_AGENT_MODELS`·`MB_AGENT_REASONING`·`MB_AGENT_MAX_TURNS`.
+  실패하면 jarvisai(`gpt-6.1-sol`), 그다음 `MB_AGENT_LAST_RESORT_MODELS` 에 적은 tool-calling 가능 모델들을
+  업스트림 순서대로 시도한다(같은 모델 이름의 모든 업스트림 포함, chat/completions 모드도 도구 호출로 변환해 쓴다).
+  모델·강도·턴 수는 `MB_AGENT_MODELS`·`MB_AGENT_REASONING`·`MB_AGENT_MAX_TURNS`.
 
 ## 운영 메모
 
 - **시크릿**: `MB_GATEWAY_KEY`, Stripe/Toss 키는 서버 환경변수에만 두고 클라이언트로 보내지 않는다.
-- **부분수정 에이전트 키**: `XINGCHI_API_KEY`(성치)·`JARVIS_API_KEY`(폴백)도 같은 원칙이다 — 리포지토리·이미지에 넣지 않는다.
+- **부분수정 에이전트 키**: `XINGCHI_API_KEY`(성치)·`JARVIS_API_KEY`(폴백)·`MB_UPSTREAM5..8_KEY`(kakou·jmjmc 등)도 같은 원칙이다 — 리포지토리·이미지에 넣지 않는다.
 - **프록시 신뢰**: `MB_FORWARDED_ALLOW_IPS`(기본 127.0.0.1). 레이트리밋은 `X-Forwarded-For` 첫 IP를 쓴다.
 - **백업**: `data/moon-builder-cloud.sqlite`(WAL)와 `data/builds/`를 함께 백업한다.
 - **확장**: 생성 job 큐가 프로세스 메모리에 있으므로 수평 확장 시 Redis 큐로 바꿔야 한다. 현재는 단일 워커 전제.

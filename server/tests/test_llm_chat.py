@@ -296,8 +296,13 @@ def test_pipeline_frontend_chain_default_and_env_override(monkeypatch):
 
     monkeypatch.setattr(settings, "pipeline_frontend_models", ())
     monkeypatch.setattr(settings, "pipeline_frontend_timeout", 0)
-    assert pipeline.frontend_models() == ("gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
-                                         "nvidia/nemotron-3-ultra-550b-a55b")
+    assert pipeline.frontend_models() == pipeline.FRONTEND_MODELS
+    assert pipeline.FRONTEND_MODELS[:5] == ("gpt-6.1-sol", "gpt-6.3-astra", "gpt-6-astra",
+                                             "minimaxai/minimax-m3.1-flash",
+                                             "nvidia/nemotron-3-ultra-550b-a55b")
+    assert len(pipeline.FRONTEND_MODELS) >= 12
+    assert "glm-5.4" in pipeline.FRONTEND_MODELS and "claude-fable-5-2" in pipeline.FRONTEND_MODELS
+    assert pipeline.FRONTEND_MODELS[-1] == "poolside/laguna-xs-2.1"
     assert "gemini-3.5-flash" not in pipeline.FRONTEND_MODELS
     assert "moonshotai/kimi-k3.1-pro" not in pipeline.FRONTEND_MODELS
     assert pipeline.frontend_timeout() == pipeline.FRONTEND_TIMEOUT == 300.0
@@ -317,12 +322,13 @@ def test_pipeline_backend_chain_default_and_env_override(monkeypatch):
 
     monkeypatch.setattr(settings, "pipeline_backend_models", ())
     monkeypatch.setattr(settings, "pipeline_backend_timeout", 0)
-    assert pipeline.BACKEND_MODELS == ("gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
-                                       "gemini-3.1-pro", "nvidia/nemotron-3-ultra-550b-a55b")
     assert pipeline.backend_models() == pipeline.BACKEND_MODELS
-    # 맨 뒤 폴백은 nemotron, 기존 1순위였던 nemotron·gpt-6-astra·gemini-3.5-flash 는 빠진다
-    assert pipeline.BACKEND_MODELS[-1] == "nvidia/nemotron-3-ultra-550b-a55b"
-    assert "gpt-6-astra" not in pipeline.BACKEND_MODELS
+    assert pipeline.BACKEND_MODELS[:3] == ("gpt-6.1-sol", "gpt-6.3-astra", "gpt-6-astra")
+    assert len(pipeline.BACKEND_MODELS) >= 12
+    assert "minimaxai/minimax-m3.1-flash" in pipeline.BACKEND_MODELS
+    assert "gemini-3.1-pro" in pipeline.BACKEND_MODELS
+    assert "glm-5.4" in pipeline.BACKEND_MODELS and "deepseek-v4.1-flash" in pipeline.BACKEND_MODELS
+    assert pipeline.BACKEND_MODELS[-1] == "poolside/laguna-xs-2.1"
     assert "gemini-3.5-flash" not in pipeline.BACKEND_MODELS
     assert pipeline.backend_timeout() == pipeline.BACKEND_TIMEOUT == 300.0
     monkeypatch.setattr(settings, "pipeline_backend_timeout", 240)
@@ -382,10 +388,12 @@ def test_pipeline_backend_chain_attempt_order_through_upstreams(monkeypatch):
         raise AssertionError("모든 후보가 실패하면 GenerationError 여야 한다")
     except generation.GenerationError:
         pass
-    # gpt-6.1-sol 은 jarvisai.to → openminds.one, 그다음 NVIDIA minimax, gateway gemini-3.1-pro, 맨 뒤 nemotron
+    # gpt-6.1-sol·gpt-6-astra 는 jarvisai.to → openminds.one, 그다음 NVIDIA minimax,
+    # gateway gemini-3.1-pro, 맨 뒤 nemotron (설정에 없는 모델은 건넌다)
     assert seen == [
         ("https://jarvisai.to/v1", "gpt-6.1-sol"),
         ("https://openminds.one/v1", "gpt-6.1-sol"),
+        ("https://jarvisai.to/v1", "gpt-6-astra"),
         ("https://integrate.api.nvidia.com/v1/chat/completions", "minimaxai/minimax-m3.1-flash"),
         ("https://new.xinjianya.top/v1/chat/completions", "gemini-3.1-pro"),
         ("https://integrate.api.nvidia.com/v1/chat/completions", "nvidia/nemotron-3-ultra-550b-a55b"),
@@ -429,9 +437,10 @@ def test_pipeline_backend_chain_filters_unavailable_and_uses_backend_timeout(mon
     _files, meta, _used, _warnings = asyncio.run(pipeline.run_pipeline(
         {"id": "job_b", "kind": "create"}, {"id": "prj_b", "name": "할 일"},
         "할 일 앱", [], lambda *_: None))
-    # 설정에 없는 gemini-3.1-pro 는 빠지고, 남은 후보가 체인 순서 그대로 전달된다
+    # 설정에 없는 모델은 빠지고, 남은 후보가 체인 순서 그대로 전달된다
     assert backend_call == {
-        "models": ["gpt-6.1-sol", "minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3-ultra-550b-a55b"],
+        "models": ["gpt-6.1-sol", "gpt-6-astra", "minimaxai/minimax-m3.1-flash",
+                   "nvidia/nemotron-3-ultra-550b-a55b"],
         "timeout": 300.0,
     }
     steps = meta["pipeline"]["steps"]
@@ -477,9 +486,9 @@ def test_pipeline_frontend_sol_first_fallback_reports_actual_model_and_union_rep
     files, meta, _used, _warnings = asyncio.run(pipeline.run_pipeline(
         {"id": "job_t", "kind": "create"}, {"id": "prj_t", "name": "물 기록"},
         "물 마시기 기록 앱", [], lambda *_: None))
-    assert backend_seen == [["gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
+    assert backend_seen == [["gpt-6.1-sol", "gpt-6-astra", "minimaxai/minimax-m3.1-flash",
                              "nvidia/nemotron-3-ultra-550b-a55b"]]
-    assert seen_models == [["gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
+    assert seen_models == [["gpt-6.1-sol", "gpt-6-astra", "minimaxai/minimax-m3.1-flash",
                             "nvidia/nemotron-3-ultra-550b-a55b"]]
     steps = meta["pipeline"]["steps"]
     assert [s["model"] for s in steps] == [
@@ -502,3 +511,226 @@ def test_multi_agent_is_selectable_and_default(monkeypatch):
     assert settings.default() == "multi-agent-team"
     assert settings.public()["models"][0]["id"] == "multi-agent-team"
     assert settings.public()["models"][0]["credits"] == 3
+
+
+# ── 2026-12-19 추가 업스트림(kakouai·NVIDIA 확장·jmjmc) ─────────────────────
+
+def test_extra_upstreams_from_env_and_json(monkeypatch):
+    from server.app.config import Settings
+
+    monkeypatch.setenv("MB_UPSTREAM5_URL", "https://kakouai.top/v1/chat/completions")
+    monkeypatch.setenv("MB_UPSTREAM5_KEY", "kakou-key-1")
+    monkeypatch.setenv("MB_UPSTREAM5_MODELS", "gpt-6.3-astra, gpt-6.1-sol ")
+    monkeypatch.delenv("MB_UPSTREAM5_MODE", raising=False)
+    monkeypatch.setenv("MB_UPSTREAM6_URL", "https://kakouai.top/v1/chat/completions")
+    monkeypatch.setenv("MB_UPSTREAM6_KEY", "kakou-key-2")
+    monkeypatch.setenv("MB_UPSTREAM6_MODELS", "glm-5.4,deepseek-v4.1-flash")
+    monkeypatch.setenv("MB_UPSTREAM6_MODE", "chat")
+    monkeypatch.setenv("MB_UPSTREAMS_JSON", '[{"url": "https://api.jmjmc.icu/v1", "key": "jm-key", '
+                                             '"models": ["agnes-3.0-flash"]}]')
+    s = Settings.from_env()
+    assert len(s.extra_upstreams) == 3
+    assert s.extra_upstreams[0].mode == "chat"            # URL 로 모드 자동 판별
+    assert s.extra_upstreams[0].models == ("gpt-6.3-astra", "gpt-6.1-sol")
+    assert s.extra_upstreams[1].key == "kakou-key-2"
+    assert s.extra_upstreams[2].mode == "chat"
+    assert s.extra_upstreams[2].models == ("agnes-3.0-flash",)
+
+    # upstream4 아래(뒤)에 순서대로 붙는다
+    monkeypatch.setattr(s, "upstream2_url", "https://jarvisai.to/v1")
+    monkeypatch.setattr(s, "upstream2_key", "k2")
+    monkeypatch.setattr(s, "upstream2_models", ("gpt-6-astra", "gpt-6.1-sol"))
+    monkeypatch.setattr(s, "upstream4_url", "https://openminds.one/v1")
+    monkeypatch.setattr(s, "upstream4_key", "k4")
+    monkeypatch.setattr(s, "upstream4_models", ("gpt-6.1-sol",))
+    urls = [u.url for u in s.upstreams()]
+    assert urls[-3:] == ["https://kakouai.top/v1/chat/completions",
+                         "https://kakouai.top/v1/chat/completions", "https://api.jmjmc.icu/v1"]
+    # 같은 이름(gpt-6.1-sol)은 jarvisai → openminds → kakou 순서
+    assert [u.key for u in s.upstreams() if "gpt-6.1-sol" in u.models] == ["k2", "k4", "kakou-key-1"]
+
+
+def test_extra_upstream_headers_and_dedupe(monkeypatch):
+    from server.app.config import Settings
+
+    monkeypatch.setenv("MB_UPSTREAMS_JSON", '[{"url": "https://www.keyruo.com/v1", "key": "kr", '
+                                             '"models": ["gpt-6.1-sol"], "mode": "responses", '
+                                             '"headers": {"originator": "codex_cli_rs"}}]')
+    for index in range(5, 21):
+        monkeypatch.delenv(f"MB_UPSTREAM{index}_URL", raising=False)
+        monkeypatch.delenv(f"MB_UPSTREAM{index}_KEY", raising=False)
+    s = Settings.from_env()
+    assert s.extra_upstreams[0].mode == "responses"
+    assert dict(s.extra_upstreams[0].headers) == {"originator": "codex_cli_rs"}
+    # 1~4번과 같은 (URL, 키, 모델)은 중복으로 붙이지 않는다
+    monkeypatch.setattr(s, "upstream2_url", "https://www.keyruo.com/v1")
+    monkeypatch.setattr(s, "upstream2_key", "kr")
+    monkeypatch.setattr(s, "upstream2_models", ("gpt-6.1-sol",))
+    assert sum(1 for u in s.upstreams() if u.key == "kr") == 1
+
+
+def test_call_model_tries_extras_after_known_upstreams(monkeypatch):
+    import asyncio
+
+    from server.app import generation
+    from server.app.config import Settings, Upstream, settings
+
+    extras = (
+        Upstream(url="https://kakouai.top/v1/chat/completions", key="kakou-1", mode="chat",
+                 models=("gpt-6.3-astra", "gpt-6.1-sol")),
+        Upstream(url="https://integrate.api.nvidia.com/v1/chat/completions", key="nv", mode="chat",
+                 models=("z-ai/glm-5.3-flash",)),
+    )
+    monkeypatch.setattr(settings, "gateway_key", "")
+    monkeypatch.setattr(settings, "gateway_url", "")
+    monkeypatch.setattr(settings, "upstream3_key", "")
+    monkeypatch.setattr(settings, "upstream3_url", "")
+    monkeypatch.setattr(settings, "upstream2_url", "https://jarvisai.to/v1")
+    monkeypatch.setattr(settings, "upstream2_key", "k2")
+    monkeypatch.setattr(settings, "upstream2_models", ("gpt-6-astra", "gpt-6.1-sol"))
+    monkeypatch.setattr(settings, "upstream4_url", "https://openminds.one/v1")
+    monkeypatch.setattr(settings, "upstream4_key", "k4")
+    monkeypatch.setattr(settings, "upstream4_models", ("gpt-6.1-sol",))
+    monkeypatch.setattr(settings, "extra_upstreams", extras)
+
+    seen = []
+    state = {"fail_sol": True}
+
+    async def fake_chat(upstream, model, prompt_text, tool_defs, items, timeout=None, instructions=None):
+        seen.append(("chat", upstream.url, model))
+        if upstream.url.startswith("https://jarvisai") or upstream.url.startswith("https://openminds"):
+            raise generation.GenerationError("upstream", "503")
+        if state["fail_sol"] and model == "gpt-6.1-sol":   # kakou 의 gpt-6.1-sol 도 403 이면 다음 모델로
+            raise generation.GenerationError("upstream", "모델이 응답하지 않았습니다(403).")
+        return {"output_text": "ok", "usage": {"total_tokens": 5}, "_model": model}
+
+    async def fake_responses(upstream, model, prompt_text, tool_defs, items, timeout=None):
+        seen.append(("responses", upstream.url, model))
+        raise generation.GenerationError("upstream", "503")
+
+    monkeypatch.setattr(generation, "_post_chat", fake_chat)
+    monkeypatch.setattr(generation, "_post_responses", fake_responses)
+    out = asyncio.run(generation.call_model("앱", models=["gpt-6.1-sol", "gpt-6.3-astra"]))
+    assert seen == [
+        ("responses", "https://jarvisai.to/v1", "gpt-6.1-sol"),
+        ("responses", "https://openminds.one/v1", "gpt-6.1-sol"),
+        ("chat", "https://kakouai.top/v1/chat/completions", "gpt-6.1-sol"),
+        ("chat", "https://kakouai.top/v1/chat/completions", "gpt-6.3-astra"),
+    ]
+    assert out["_model"] == "gpt-6.3-astra" and out["output_text"] == "ok"
+    # upstream4 가 없으면 jarvisai 실패 → kakou gpt-6.1-sol
+    monkeypatch.setattr(settings, "upstream4_key", "")
+    seen.clear()
+    state["fail_sol"] = False
+    out = asyncio.run(generation.call_model("앱", models=["gpt-6.1-sol"]))
+    assert seen[-1] == ("chat", "https://kakouai.top/v1/chat/completions", "gpt-6.1-sol")
+    assert out["_model"] == "gpt-6.1-sol"
+
+
+def test_agent_last_resort_expands_all_upstreams_per_model(monkeypatch):
+    from server.app import agent_edit
+    from server.app.config import Upstream, settings
+
+    monkeypatch.setattr(settings, "agent_url", "https://api.xingchiapi.com/v1/responses")
+    monkeypatch.setattr(settings, "agent_key", "xc-key")
+    monkeypatch.setattr(settings, "agent_models", ("gpt-6.1-sol",))
+    monkeypatch.setattr(settings, "agent_fallback_models", ())
+    monkeypatch.setattr(settings, "upstream2_url", "https://jarvisai.to/v1")
+    monkeypatch.setattr(settings, "upstream2_key", "jarvis-key")
+    monkeypatch.setattr(settings, "upstream2_models", ("gpt-6.1-sol",))
+    monkeypatch.setattr(settings, "upstream3_url", "https://integrate.api.nvidia.com/v1/chat/completions")
+    monkeypatch.setattr(settings, "upstream3_key", "nv-key")
+    monkeypatch.setattr(settings, "upstream3_models", ("nvidia/nemotron-3-ultra-550b-a55b",))
+    monkeypatch.setattr(settings, "upstream4_url", "https://openminds.one/v1")
+    monkeypatch.setattr(settings, "upstream4_key", "k4")
+    monkeypatch.setattr(settings, "upstream4_models", ("gpt-6.1-sol",))
+    monkeypatch.setattr(settings, "extra_upstreams", (
+        Upstream(url="https://kakouai.top/v1/chat/completions", key="kakou-1", mode="chat",
+                 models=("gpt-6.3-astra", "gpt-6.1-sol")),
+        Upstream(url="https://kakouai.top/v1/chat/completions", key="kakou-2", mode="chat",
+                 models=("glm-5.4",)),
+    ))
+    monkeypatch.setattr(settings, "agent_last_resort_models",
+                        ("gpt-6.3-astra", "gpt-6.1-sol", "glm-5.4", "nvidia/nemotron-3-ultra-550b-a55b"))
+    attempts = agent_edit.agent_attempts()
+    keys = [(u.url, u.key, m) for u, m in attempts]
+    assert keys == [
+        ("https://api.xingchiapi.com/v1/responses", "xc-key", "gpt-6.1-sol"),
+        ("https://jarvisai.to/v1", "jarvis-key", "gpt-6.1-sol"),
+        ("https://kakouai.top/v1/chat/completions", "kakou-1", "gpt-6.3-astra"),
+        ("https://openminds.one/v1", "k4", "gpt-6.1-sol"),
+        ("https://kakouai.top/v1/chat/completions", "kakou-1", "gpt-6.1-sol"),
+        ("https://kakouai.top/v1/chat/completions", "kakou-2", "glm-5.4"),
+        ("https://integrate.api.nvidia.com/v1/chat/completions", "nv-key", "nvidia/nemotron-3-ultra-550b-a55b"),
+    ]
+    # 마지막 폴백은 chat 모드 업스트림도 그대로 쓴다(도구 호출은 chat/completions 로 변환)
+    last_up = attempts[2][0]
+    assert last_up.mode == "chat" and "gpt-6.3-astra" in last_up.models
+
+
+def test_agent_strike_key_separates_keys_on_same_host(monkeypatch):
+    import asyncio
+
+    from server.app import agent_edit, generation
+    from server.app.config import Upstream, settings
+
+    monkeypatch.setattr(settings, "agent_url", "")
+    monkeypatch.setattr(settings, "agent_key", "")
+    monkeypatch.setattr(settings, "upstream2_url", "")
+    monkeypatch.setattr(settings, "upstream2_key", "")
+    monkeypatch.setattr(settings, "extra_upstreams", ())
+
+    bad = Upstream(url="https://kakouai.top/v1/chat/completions", key="key-one-aaaa", mode="chat",
+                   models=("gpt-6.3-astra",))
+    good = Upstream(url="https://kakouai.top/v1/chat/completions", key="key-two-bbbb", mode="chat",
+                    models=("gpt-6.3-astra",))
+    assert agent_edit._strike_key(bad) != agent_edit._strike_key(good)
+    strikes = {agent_edit._strike_key(bad): 2}
+    alive = agent_edit._alive([(bad, "gpt-6.3-astra"), (good, "gpt-6.3-astra")], strikes)
+    assert [(u.key, m) for u, m in alive] == [("key-two-bbbb", "gpt-6.3-astra")]
+
+    async def fake_chat(upstream, model, prompt_text, tool_defs, items, timeout=None, instructions=None):
+        if upstream.key == "key-one-aaaa":
+            raise generation.GenerationError("upstream", "모델이 응답하지 않았습니다(403).")
+        return {"output_text": "요약", "output": [
+            {"type": "function_call", "call_id": "c1", "name": "edit_file",
+             "arguments": '{"path":"src/App.tsx","old_string":"전체 0개","new_string":"12개"}'}],
+            "usage": {"total_tokens": 10}}
+
+    monkeypatch.setattr(generation, "_post_chat", fake_chat)
+    out = asyncio.run(agent_edit._call_once([(bad, "gpt-6.3-astra"), (good, "gpt-6.3-astra")],
+                                            "prompt", [], 30, {}))
+    assert out["_upstream"] == "https://kakouai.top/v1/chat/completions"
+    assert out["_model"] == "gpt-6.3-astra" and agent_edit.function_calls(out)
+
+
+def test_pipeline_architect_falls_through_chain(monkeypatch):
+    import asyncio
+
+    from server.app import pipeline
+    from server.app.config import settings
+
+    monkeypatch.setattr(settings, "pipeline_backend_models", ())
+    monkeypatch.setattr(settings, "pipeline_frontend_models", ())
+    monkeypatch.setattr(pipeline, "_available", lambda: {"gpt-6-astra", "gpt-6.3-astra", "gpt-6.1-sol",
+                                                          "nvidia/nemotron-3-ultra-550b-a55b"})
+    tried = []
+
+    async def fake_call_model(prompt_text, **kwargs):
+        models = list(kwargs.get("models") or [])
+        tried.append(models[0])
+        if "[총괄 아키텍트 역할]" in prompt_text:
+            if models[0] != "gpt-6.1-sol":            # 첫 후보(gpt-6-astra)가 죽어 다음 후보로
+                raise pipeline.GenerationError("upstream", "503")
+            return {"output_text": '{"appTitle":"할 일","files":[{"path":"src/App.tsx","role":"frontend","desc":"화면"}]}',
+                    "usage": {"total_tokens": 50}, "_model": models[0]}
+        return {"output_text": '<file path="src/App.tsx">\nexport default function App() { return <div>할 일</div>; }\n</file>',
+                "usage": {"total_tokens": 100}, "_model": models[0]}
+
+    monkeypatch.setattr(pipeline, "call_model", fake_call_model)
+    _files, meta, _used, _warnings = asyncio.run(pipeline.run_pipeline(
+        {"id": "job_a", "kind": "create"}, {"id": "prj_a", "name": "할 일"},
+        "할 일 앱", [], lambda *_: None))
+    assert tried[:2] == ["gpt-6-astra", "gpt-6.1-sol"]
+    assert meta["pipeline"]["steps"][0]["role"] == "architect"
+    assert meta["pipeline"]["steps"][0]["model"] == "gpt-6.1-sol"

@@ -103,21 +103,20 @@ def agent_attempts() -> list[tuple[Upstream, str]]:
     """(업스트림, 모델) 시도 순서 — 성치의 모델들을 먼저, 그다음 jarvisai.
 
     `MB_AGENT_LAST_RESORT_MODELS` 를 지정하면 그 모델들을 맨 뒤에 붙인다(기본은 비어 있음 =
-    명세대로 성치→jarvisai 만). 두 곳이 동시에 503 일 때만 쓰는 비상용이다.
+    명세대로 성치→jarvisai 만). 같은 모델 이름을 여러 업스트림이 서빙하면(예: gpt-6.1-sol →
+    jarvisai·openminds·kakou) 업스트림 순서대로 모두 이어서 시도한다 — 한 곳이 403/429/503/
+    타임아웃으로 죽어도 살아 있는 다른 제공자로 자동 폴백된다.
     """
     attempts: list[tuple[Upstream, str]] = []
     for upstream in agent_upstreams():
         for model in upstream.models:
             attempts.append((upstream, model))
-    known = {model for _up, model in attempts}
+    seen = {(up.url, model) for up, model in attempts}
     for name in tuple(settings.agent_last_resort_models or ()):
-        if name in known:
-            continue
         for upstream in settings.upstreams():
-            if name in upstream.models:
+            if name in upstream.models and (upstream.url, name) not in seen:
                 attempts.append((upstream, name))
-                known.add(name)
-                break
+                seen.add((upstream.url, name))
     return attempts
 
 
@@ -271,18 +270,24 @@ class _Files:
         return result
 
 
+def _strike_key(upstream: Upstream) -> str:
+    """연속 실패 집계 키 — 같은 호스트라도 키가 다르면 다른 제공자로 본다(kakou 키 3개 등)."""
+    return f"{upstream.url}#{(upstream.key or '')[-8:]}"
+
+
 def _alive(attempts: list[tuple[Upstream, str]], strikes: dict[str, int]) -> list[tuple[Upstream, str]]:
     """연속 2회 실패한 업스트림은 이번 작업에서 건넌다(장애 중 턴마다 재시도하지 않게)."""
-    live = [(up, model) for up, model in attempts if strikes.get(up.url, 0) < 2]
+    live = [(up, model) for up, model in attempts if strikes.get(_strike_key(up), 0) < 2]
     return live or attempts
 
 
 async def _call_once(attempts: list[tuple[Upstream, str]], prompt_text: str, items: list[dict],
                      timeout: float, strikes: dict[str, int] | None = None) -> dict:
-    """성치 → jarvisai 순서로 한 턴을 호출한다."""
+    """성치 → jarvisai → 마지막 폴백(설정된 모든 제공자·모델) 순서로 한 턴을 호출한다."""
     strikes = strikes if strikes is not None else {}
     last: GenerationError | None = None
     for upstream, model in _alive(attempts, strikes):
+        key = _strike_key(upstream)
         try:
             if upstream.mode == "chat":
                 out = await generation._post_chat(upstream, model, prompt_text, TOOL_DEFS, items, timeout,
@@ -292,14 +297,14 @@ async def _call_once(attempts: list[tuple[Upstream, str]], prompt_text: str, ite
                                                        instructions=AGENT_INSTRUCTIONS)
         except GenerationError as exc:
             last = exc
-            strikes[upstream.url] = strikes.get(upstream.url, 0) + 1
+            strikes[key] = strikes.get(key, 0) + 1
             print(f"[agent] {upstream.url} {model} 실패({exc.code}): {exc.message[:140]}", flush=True)
             continue
         if text_of(out).strip() or function_calls(out):
-            strikes[upstream.url] = 0
+            strikes[key] = 0
             out["_model"], out["_upstream"] = model, upstream.url
             return out
-        strikes[upstream.url] = strikes.get(upstream.url, 0) + 1
+        strikes[key] = strikes.get(key, 0) + 1
         last = GenerationError("upstream", "모델이 빈 응답을 보냈습니다.")
     raise last or GenerationError("upstream", "부분수정 에이전트가 응답하지 않았습니다.")
 
@@ -366,9 +371,9 @@ async def run_edit_agent(job: dict, project: dict, prompt_text: str, base_files:
         warnings.append("시간 예산을 넘겨 도구 루프를 마감했습니다(그때까지 고친 파일로 빌드).")
     elif turns >= max_turns and turns:
         warnings.append(f"도구 루프가 턴 상한({max_turns})에 닿았습니다 — 마지막 확인이 끝나지 않았을 수 있습니다.")
-    skipped = [up.url for up in agent_upstreams() if strikes.get(up.url, 0) >= 2]
+    skipped = sorted({up.url for up, _model in attempts if strikes.get(_strike_key(up), 0) >= 2})
     if skipped:
-        warnings.append("성치 업스트림이 연속 실패해 이번 수정은 폴백(jarvisai)으로만 진행했습니다.")
+        warnings.append("일부 업스트림이 연속 실패해 폴백으로만 진행했습니다.")
     if workspace.builds == 0:
         warnings.append("에이전트가 check_build 를 돌리지 않아 서버 빌드 검수만 수행했습니다.")
     meta = {"title": "", "usage": usage,

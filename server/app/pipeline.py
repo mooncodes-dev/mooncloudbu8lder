@@ -2,19 +2,19 @@
 
 한 모델이 처음부터 끝까지 쓰던 방식을, 역할을 나눈 3단계로 바꾼다.
 
-  1) 총괄 아키텍트(`gpt-6-astra`, 실패 시 `nvidia/nemotron-3-ultra-550b-a55b`)
+  1) 총괄 아키텍트(`ARCHITECT_MODELS`: gpt-6-astra → gpt-6.1-sol → gpt-6.3-astra →
+     nemotron-3-ultra → glm-5.4 → deepseek-v4.1-flash → gemini-3.1-pro)
      — 파일 목록·app_db 컬렉션·팔레트·인터페이스 계약을 JSON 으로 설계
-  2) 백엔드/데이터(`gpt-6.1-sol` — jarvisai.to → openminds.one, 실패하면
-     `minimaxai/minimax-m3.1-flash` → `gemini-3.1-pro` → `nvidia/nemotron-3-ultra-550b-a55b`)
+  2) 백엔드/데이터(`BACKEND_MODELS`: gpt-6.1-sol → gpt-6.3-astra → gpt-6-astra → minimax-m3.1-flash →
+     gemini-3.1-pro → nemotron-3-ultra → glm-5.4 → deepseek-v4.1-flash → qwen4-35b-a3b → …)
      — 타입, useCollection 훅/상태, CRUD·비즈니스 로직 파일
-  3) 프런트엔드 UI(`gpt-6.1-sol` — jarvisai.to 성공 시 그대로, 실패하면 openminds.one,
-     그다음 `minimaxai/minimax-m3.1-flash`, 마지막 `nvidia/nemotron-3-ultra-550b-a55b`)
+  3) 프런트엔드 UI(`FRONTEND_MODELS`: 같은 계열 체인 + claude-fable-5-2·claude-sonnet-5·agnes-3.0-flash 등)
      — 화면·컴포넌트·스타일 파일
 
 각 단계 모델은 `MIN_AVAILABLE` 목록 중 설정에 실제로 올라온 것만 쓴다(없으면 다음 후보).
+같은 모델 이름이 여러 업스트림(jarvisai → openminds → kakou → …)에 있으면 call_model 이
+업스트림 순서대로 이어서 시도하므로 한 제공자가 403/429/503/타임아웃으로 죽어도 넘어간다.
 백엔드 순서는 `MB_PIPELINE_BACKEND_MODELS`, 프런트 순서는 `MB_PIPELINE_FRONTEND_MODELS`(쉼표 구분)로 덮어쓸 수 있다.
-`gpt-6.1-sol` 처럼 같은 모델 이름이 두 업스트림(jarvisai.to → openminds.one)에 있으면
-그 두 곳을 업스트림 순서대로 이어서 시도한다.
 빌드·수리는 기존 self-heal 이 하고, 수리 모델은 총괄 모델을 쓴다.
 """
 from __future__ import annotations
@@ -35,11 +35,24 @@ from .generation import (
 )
 
 MULTI = "multi-agent-team"
-ARCHITECT_MODELS = ("gpt-6-astra", "nvidia/nemotron-3-ultra-550b-a55b")
-BACKEND_MODELS = ("gpt-6.1-sol", "minimaxai/minimax-m3.1-flash", "gemini-3.1-pro",
-                  "nvidia/nemotron-3-ultra-550b-a55b")
-FRONTEND_MODELS = ("gpt-6.1-sol", "minimaxai/minimax-m3.1-flash",
-                   "nvidia/nemotron-3-ultra-550b-a55b")
+# 3단 협업 체인 — 단일 제공자가 403/429/503/타임아웃으로 죽어도 살아 있는 다른 제공자·모델로
+# 넘어가도록 후보를 넉넉히 둔다. 같은 모델 이름(gpt-6.1-sol·gpt-6-astra 등)이 여러 업스트림에 있으면
+# call_model 이 업스트림 순서(jarvisai → openminds → kakou → …)대로 이어서 시도한다.
+ARCHITECT_MODELS = ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.3-astra", "nvidia/nemotron-3-ultra-550b-a55b",
+                    "glm-5.4", "deepseek-v4.1-flash", "gemini-3.1-pro")
+BACKEND_MODELS = ("gpt-6.1-sol", "gpt-6.3-astra", "gpt-6-astra",
+                  "minimaxai/minimax-m3.1-flash", "gemini-3.1-pro", "nvidia/nemotron-3-ultra-550b-a55b",
+                  "glm-5.4", "deepseek-v4.1-flash", "qwen/qwen4-35b-a3b", "z-ai/glm-5.3-flash",
+                  "claude-fable-5-2", "claude-sonnet-5", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-sol",
+                  "agnes-3.0-flash", "thinkingmachines/inkling-2-mini", "stepfun-ai/step-5-preview",
+                  "poolside/laguna-xs-2.1")
+FRONTEND_MODELS = ("gpt-6.1-sol", "gpt-6.3-astra", "gpt-6-astra",
+                   "minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3-ultra-550b-a55b",
+                   "glm-5.4", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-sol",
+                   "deepseek-v4.1-flash", "claude-fable-5-2", "claude-sonnet-5",
+                   "gemini-3.1-pro", "qwen/qwen4-35b-a3b", "z-ai/glm-5.3-flash",
+                   "agnes-3.0-flash", "stepfun-ai/step-5-preview",
+                   "thinkingmachines/inkling-2-mini", "poolside/laguna-xs-2.1")
 FAST_ARCHITECT_TIMEOUT = 180.0   # 총괄 1순위(jarvis)는 빨리 포기하고 nemotron 으로
 # gpt-6.1-sol(추론 low)이 설계서·백엔드 인터페이스를 읽고 7~11개 UI 파일을 쓰는 데
 # 실측 100~250초가 걸린다 — 200초에서 끊으면 좋은 결과를 버리므로 후보별 상한을 넉넉히 둔다.
@@ -191,14 +204,23 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
     steps: list[dict] = []
 
     set_stage("thinking", "총괄 설계 중")
-    architect = pick(ARCHITECT_MODELS)
-    try:
-        spec, _raw, arch_usage = await _architect(prompt_text, architect, timeout=FAST_ARCHITECT_TIMEOUT)
-    except GenerationError as exc:
-        fallback = [m for m in ARCHITECT_MODELS if m in _available() and m != architect] or [pick(backend_models())]
-        print(f"[pipeline] 총괄 {architect} 실패({exc.code}) → {fallback[0]}", flush=True)
-        architect = fallback[0]
-        spec, _raw, arch_usage = await _architect(prompt_text, architect)
+    arch_chain = [m for m in ARCHITECT_MODELS if m in _available()] or [pick(ARCHITECT_MODELS)]
+    architect = arch_chain[0]
+    spec: dict = {}
+    arch_usage: dict = {}
+    last_exc: GenerationError | None = None
+    for index, candidate in enumerate(arch_chain):
+        try:
+            spec, _raw, arch_usage = await _architect(
+                prompt_text, candidate, timeout=FAST_ARCHITECT_TIMEOUT if index == 0 else step_timeout())
+            architect = candidate
+            last_exc = None
+            break
+        except GenerationError as exc:
+            last_exc = exc
+            print(f"[pipeline] 총괄 {candidate} 실패({exc.code}) → 다음 후보", flush=True)
+    if last_exc is not None:
+        raise last_exc
     _sum_usage(usage, arch_usage)
     steps.append({"step": 1, "role": "architect", "model": architect,
                   "files": len(spec.get("files") or []), "tokens": int(arch_usage.get("total_tokens") or 0)})
