@@ -114,6 +114,8 @@ def agent_attempts() -> list[tuple[Upstream, str]]:
     seen = {(up.url, model) for up, model in attempts}
     for name in tuple(settings.agent_last_resort_models or ()):
         for upstream in settings.upstreams():
+            if getattr(upstream, "mode", "") == "muse":
+                continue  # 부분수정 도구 루프에는 muse-spark 워커 브리지를 쓰지 않는다
             if name in upstream.models and (upstream.url, name) not in seen:
                 attempts.append((upstream, name))
                 seen.add((upstream.url, name))

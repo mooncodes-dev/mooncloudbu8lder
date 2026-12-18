@@ -133,8 +133,11 @@ PLANS: dict[str, dict] = {
 # ── 크레딧 차감 ────────────────────────────────────────────────────────────
 # 기본 요금은 모델 등급별, 초과분은 실제 토큰량으로 정산한다.
 MULTI_AGENT = "multi-agent-team"
+# 내장 muse-spark 워커 브리지(Muse 샌드박스 GET 롱폴 워커)로 서빙하는 모델.
+MUSE_MODEL = "muse-spark"
 MODEL_BASE_CREDITS = {
     MULTI_AGENT: 3,                            # 3단 협업(총괄·백엔드·프런트) 기본 3크레딧
+    MUSE_MODEL: 1,                             # Muse 워커 브리지(웹 모델) — Flash 등급
     "nvidia/nemotron-3-ultra-550b-a55b": 3,   # 550B ultra — 대형 모델 등급
     "moonshotai/kimi-k3.1-pro": 2,
     "minimaxai/minimax-m3.1-flash": 1,
@@ -210,6 +213,7 @@ PAID_PLANS = ("pro", "studio")
 # UI 모델 선택기에 보여 줄 이름 — 없는 모델은 id 그대로 노출한다.
 MODEL_LABELS = {
     MULTI_AGENT: "🤝 3단 협업 · 프런트 GPT-6.1 Sol",
+    MUSE_MODEL: "Muse Spark (뮤즈 워커)",
     "nvidia/nemotron-3-ultra-550b-a55b": "Nemotron 3 Ultra 550B",
     "moonshotai/kimi-k3.1-pro": "Kimi K3.1 Pro",
     "minimaxai/minimax-m3.1-flash": "MiniMax M3.1 Flash",
@@ -324,6 +328,10 @@ class Settings:
     agent_max_turns: int = 10
     agent_fallback_models: tuple[str, ...] = ()
     agent_last_resort_models: tuple[str, ...] = ()   # 성치·jarvisai가 모두 죽었을 때만 추가로 쓸 모델(기본 없음)
+    # 내장 muse-spark 워커 브리지 — 토큰은 Render 환경변수로만 주입(비면 브리지 비활성).
+    muse_bridge_token: str = ""
+    muse_bridge_timeout: float = 300.0        # 워커 1명당 응답 대기 상한(초)
+    muse_bridge_online_window: float = 75.0   # 마지막 롱폴이 이 시간 안이면 온라인
     max_concurrency: int = 2
     queue_wait: float = 180.0
     node_bin: str = "node"
@@ -414,6 +422,9 @@ class Settings:
             agent_fallback_models=tuple(x.strip() for x in _env("MB_AGENT_FALLBACK_MODELS").split(",") if x.strip()),
             agent_last_resort_models=tuple(x.strip() for x in _env("MB_AGENT_LAST_RESORT_MODELS").split(",")
                                           if x.strip()),
+            muse_bridge_token=_env("MB_MUSE_BRIDGE_TOKEN"),
+            muse_bridge_timeout=float(_env("MB_MUSE_BRIDGE_TIMEOUT", "300") or 300),
+            muse_bridge_online_window=float(_env("MB_MUSE_BRIDGE_ONLINE_WINDOW", "75") or 75),
             max_concurrency=_int("MB_MAX_CONCURRENCY", 2),
             queue_wait=float(_env("MB_QUEUE_WAIT", "180") or 180),
             node_bin=_env("MB_NODE_BIN", "node"),
@@ -511,6 +522,11 @@ class Settings:
                 continue
             seen.add(ident)
             out.append(extra)
+        if self.muse_bridge_token:
+            # 내장 muse-spark 워커 브리지 — 다른 업스트림이 모두 실패했을 때의 마지막 후보.
+            # (온라인 워커가 0명이면 call_model 이 0초 만에 건너뛴다.)
+            out.append(Upstream(url="muse-bridge://" + MUSE_MODEL, key=self.muse_bridge_token,
+                                mode="muse", models=(MUSE_MODEL,), reasoning=""))
         return out
 
     def resolved_gateway_mode(self) -> str:

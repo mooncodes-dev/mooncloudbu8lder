@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import VERSION as PKG_VERSION
-from . import admin, appdb, auth, billing, db, deps, generation, http, mcp, projects, referrals, seed, site
+from . import admin, appdb, auth, billing, db, deps, generation, http, mcp, muse_bridge, projects, referrals, seed, site
 from .config import settings
 
 logging.basicConfig(level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -27,6 +27,7 @@ MAX_BODY = 2_500_000
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init_db()
+    muse_bridge.manager.reset()
     for email in admin.bootstrap_admin_emails():
         log.info("MB_ADMIN_EMAILS: %s 계정을 관리자로 승격했습니다.", email)
     if settings.secret_key_ephemeral:
@@ -152,6 +153,7 @@ def create_app() -> FastAPI:
     app.include_router(referrals.admin_router)
     app.include_router(referrals.public_router)
     app.include_router(mcp.router)
+    app.include_router(muse_bridge.router)
     app.include_router(site.router)
     return app
 

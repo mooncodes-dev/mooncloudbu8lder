@@ -24,7 +24,7 @@ import re
 from typing import Any
 
 from . import tools
-from .config import settings
+from .config import MUSE_MODEL, settings
 from .generation import (
     GenerationError,
     call_model,
@@ -39,20 +39,20 @@ MULTI = "multi-agent-team"
 # 넘어가도록 후보를 넉넉히 둔다. 같은 모델 이름(gpt-6.1-sol·gpt-6-astra 등)이 여러 업스트림에 있으면
 # call_model 이 업스트림 순서(jarvisai → openminds → kakou → …)대로 이어서 시도한다.
 ARCHITECT_MODELS = ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.3-astra", "nvidia/nemotron-3-ultra-550b-a55b",
-                    "glm-5.4", "deepseek-v4.1-flash", "gemini-3.1-pro")
+                    "glm-5.4", "deepseek-v4.1-flash", "gemini-3.1-pro", MUSE_MODEL)
 BACKEND_MODELS = ("gpt-6.1-sol", "gpt-6.3-astra", "gpt-6-astra",
                   "minimaxai/minimax-m3.1-flash", "gemini-3.1-pro", "nvidia/nemotron-3-ultra-550b-a55b",
                   "glm-5.4", "deepseek-v4.1-flash", "qwen/qwen4-35b-a3b", "z-ai/glm-5.3-flash",
                   "claude-fable-5-2", "claude-sonnet-5", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-sol",
                   "agnes-3.0-flash", "thinkingmachines/inkling-2-mini", "stepfun-ai/step-5-preview",
-                  "poolside/laguna-xs-2.1")
+                  "poolside/laguna-xs-2.1", MUSE_MODEL)
 FRONTEND_MODELS = ("gpt-6.1-sol", "gpt-6.3-astra", "gpt-6-astra",
                    "minimaxai/minimax-m3.1-flash", "nvidia/nemotron-3-ultra-550b-a55b",
                    "glm-5.4", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-sol",
                    "deepseek-v4.1-flash", "claude-fable-5-2", "claude-sonnet-5",
                    "gemini-3.1-pro", "qwen/qwen4-35b-a3b", "z-ai/glm-5.3-flash",
                    "agnes-3.0-flash", "stepfun-ai/step-5-preview",
-                   "thinkingmachines/inkling-2-mini", "poolside/laguna-xs-2.1")
+                   "thinkingmachines/inkling-2-mini", "poolside/laguna-xs-2.1", MUSE_MODEL)
 FAST_ARCHITECT_TIMEOUT = 180.0   # 총괄 1순위(jarvis)는 빨리 포기하고 nemotron 으로
 # gpt-6.1-sol(추론 low)이 설계서·백엔드 인터페이스를 읽고 7~11개 UI 파일을 쓰는 데
 # 실측 100~250초가 걸린다 — 200초에서 끊으면 좋은 결과를 버리므로 후보별 상한을 넉넉히 둔다.

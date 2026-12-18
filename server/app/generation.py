@@ -21,7 +21,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import billing, db, deps, http, llm_chat, tools
+from . import billing, db, deps, http, llm_chat, muse_bridge, tools
 from .config import MULTI_AGENT, ROOT, credit_base, credit_estimate, settings
 from .prompt import SYSTEM, build_prompt
 from ..replay import sample_app
@@ -639,8 +639,17 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
     last_error: GenerationError | None = None
     for index, (upstream, model) in enumerate(attempts):
         final = index == len(attempts) - 1
+        if upstream.mode == "muse" and muse_bridge.online_count() <= 0:
+            # 내장 muse-spark 브리지: 온라인 워커가 0명이면 기다리지 않고 0초 만에 건너뛴다.
+            print("[generate] muse-spark 워커 0명 → 즉시 건너뜀", flush=True)
+            last_error = GenerationError("muse_offline", "muse-spark 워커가 연결되어 있지 않습니다.")
+            if final:
+                raise last_error
+            continue
         try:
-            if upstream.mode == "chat":
+            if upstream.mode == "muse":
+                out = await _post_muse(upstream, model, prompt_text, items, timeout)
+            elif upstream.mode == "chat":
                 out = await _post_chat(upstream, model, prompt_text, tool_defs, items, timeout)
             else:
                 out = await _post_responses(upstream, model, prompt_text, tool_defs, items, timeout)
@@ -773,6 +782,49 @@ async def _post_responses(upstream, model: str, prompt_text: str, tool_defs: lis
                           "name": call.get("name") or "", "arguments": call.get("arguments") or "{}"}
                          for key, call in calls.items()]
     return out
+
+
+def _muse_prompt(prompt_text: str, items: list[dict] | None) -> str:
+    """muse 워커에는 도구를 넘기지 않는다 — 도구 재시도(items)가 있으면 한 텍스트로 이어 붙인다."""
+    if not items:
+        return prompt_text
+    parts = [prompt_text]
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind == "function_call":
+            parts.append(f"\n[도구 호출] {item.get('name')} {item.get('arguments')}")
+        elif kind == "function_call_output":
+            parts.append(f"\n[도구 결과] {str(item.get('output') or '')[:6000]}")
+        elif kind == "message":
+            for part in item.get("content") or []:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    parts.append(part["text"])
+    return "\n".join(parts)
+
+
+async def _post_muse(upstream, model: str, prompt_text: str, items: list[dict] | None,
+                     timeout: float | None = None, instructions: str | None = None) -> dict:
+    """내장 muse-spark 워커 브리지 호출 — Muse 샌드박스 워커가 GET 롱폴로 받아 응답한다.
+
+    온라인 워커가 없으면 await 없이 즉시 실패한다(일반 파이프라인 지연 0).
+    """
+    if muse_bridge.online_count() <= 0:
+        raise GenerationError("muse_offline", "muse-spark 워커가 연결되어 있지 않습니다.")
+    limit = float(timeout or getattr(settings, "muse_bridge_timeout", 0) or 300)
+    try:
+        result = await muse_bridge.manager.chat(
+            _muse_prompt(prompt_text, items), instructions=instructions or SYSTEM,
+            timeout=limit, model=model)
+    except muse_bridge.MuseBridgeError as exc:
+        code = "upstream_timeout" if exc.code == "muse_timeout" else "upstream"
+        raise GenerationError(code, exc.message) from exc
+    text = str(result.get("text") or "")
+    return {"output_text": text, "usage": result.get("usage") or {},
+            "output": [{"type": "message", "role": "assistant",
+                        "content": [{"type": "output_text", "text": text}]}],
+            "_model": model, "_muse": {"worker": result.get("worker")}}
 
 
 async def _post_chat(upstream, model: str, prompt_text: str, tool_defs: list[dict] | None,

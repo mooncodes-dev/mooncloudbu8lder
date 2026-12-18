@@ -302,7 +302,7 @@ def test_pipeline_frontend_chain_default_and_env_override(monkeypatch):
                                              "nvidia/nemotron-3-ultra-550b-a55b")
     assert len(pipeline.FRONTEND_MODELS) >= 12
     assert "glm-5.4" in pipeline.FRONTEND_MODELS and "claude-fable-5-2" in pipeline.FRONTEND_MODELS
-    assert pipeline.FRONTEND_MODELS[-1] == "poolside/laguna-xs-2.1"
+    assert pipeline.FRONTEND_MODELS[-2:] == ("poolside/laguna-xs-2.1", "muse-spark")
     assert "gemini-3.5-flash" not in pipeline.FRONTEND_MODELS
     assert "moonshotai/kimi-k3.1-pro" not in pipeline.FRONTEND_MODELS
     assert pipeline.frontend_timeout() == pipeline.FRONTEND_TIMEOUT == 300.0
@@ -328,7 +328,7 @@ def test_pipeline_backend_chain_default_and_env_override(monkeypatch):
     assert "minimaxai/minimax-m3.1-flash" in pipeline.BACKEND_MODELS
     assert "gemini-3.1-pro" in pipeline.BACKEND_MODELS
     assert "glm-5.4" in pipeline.BACKEND_MODELS and "deepseek-v4.1-flash" in pipeline.BACKEND_MODELS
-    assert pipeline.BACKEND_MODELS[-1] == "poolside/laguna-xs-2.1"
+    assert pipeline.BACKEND_MODELS[-2:] == ("poolside/laguna-xs-2.1", "muse-spark")
     assert "gemini-3.5-flash" not in pipeline.BACKEND_MODELS
     assert pipeline.backend_timeout() == pipeline.BACKEND_TIMEOUT == 300.0
     monkeypatch.setattr(settings, "pipeline_backend_timeout", 240)

@@ -48,3 +48,9 @@ services:
         sync: false
       - key: MB_TOSS_SECRET_KEY
         sync: false
+      - key: MB_MUSE_BRIDGE_TOKEN
+        sync: false            # 내장 muse-spark 워커 브리지 토큰 (서버에만 보관)
+      - key: MB_MUSE_BRIDGE_TIMEOUT
+        value: "300"
+      - key: MB_MUSE_BRIDGE_ONLINE_WINDOW
+        value: "75"
