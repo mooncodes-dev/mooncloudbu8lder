@@ -21,8 +21,8 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import billing, db, deps, http, llm_chat, muse_bridge, tools
-from .config import MULTI_AGENT, ROOT, credit_base, credit_estimate, settings
+from . import billing, db, deps, http, llm_chat, muse_bridge, muse_guard, tools
+from .config import CODEX_MODEL, MUSE_MODEL, MULTI_AGENT, ROOT, credit_base, credit_estimate, settings
 from .prompt import SYSTEM, build_prompt
 from ..replay import sample_app
 
@@ -577,12 +577,49 @@ async def produce(job: dict, project: dict, prompt_text: str, base_files: list[d
     chosen = (job.get("model") or "").strip() or settings.default()
     if settings.provider != "mock" and mode == "edit" and base_files:
         # 부분수정(기존 파일이 있는 프로젝트) — 3단 협업 대신 실제 도구를 쓰는 코딩 에이전트 루프
-        # (성치 xingchiapi → jarvisai 폴백). 결과는 바뀐 파일 목록으로 돌아온다.
-        from . import agent_edit  # 순환 import 방지
+        # (성치 xingchiapi → jarvisai 폴백). muse-spark를 고른 수정은 가드레일을 거치는
+        # muse_edit 경로를 먼저 시도하고, 실패하면 같은 에이전트로 폴백한다.
+        from . import agent_edit, muse_edit  # 순환 import 방지
 
-        files, meta, used, warnings = await agent_edit.run_edit_agent(
-            job, project, prompt_text, base_files, set_stage)
-        return files, meta, used, warnings
+        if chosen in (MUSE_MODEL, CODEX_MODEL):
+            try:
+                return await muse_edit.run_muse_edit(job, project, prompt_text, base_files, set_stage,
+                                                     model=chosen)
+            except GenerationError as muse_exc:
+                print(f"[generate] {chosen} 부분수정 실패({muse_exc.code}): {muse_exc.message[:160]} "
+                      "→ 부분수정 에이전트로 폴백", flush=True)
+                try:
+                    files, meta, used, warnings = await agent_edit.run_edit_agent(
+                        job, project, prompt_text, base_files, set_stage)
+                except GenerationError as agent_exc:
+                    raise GenerationError(
+                        agent_exc.code if agent_exc.code != "config" else muse_exc.code,
+                        f"{chosen} 응답이 검증에 실패해 폴백했지만 대체 경로도 실패했습니다: "
+                        f"{muse_exc.message[:160]} / {agent_exc.message[:160]}") from agent_exc
+                warnings = [f"{chosen} 실패({muse_exc.code}: {muse_exc.message[:100]}) → 부분수정 에이전트로 폴백"] + list(warnings)
+                if isinstance(meta, dict):
+                    meta = {**meta, "muse_fallback": {"from": chosen, "code": muse_exc.code,
+                                                       "reason": muse_exc.message[:200]}}
+                return files, meta, used, warnings
+        try:
+            return await agent_edit.run_edit_agent(job, project, prompt_text, base_files, set_stage)
+        except GenerationError as agent_exc:
+            # 기본 에이전트가 죽었을 때만 muse-spark로 폴백 — 온라인 워커가 없으면 0초 즉시 그대로 실패.
+            if muse_bridge.online_count() <= 0:
+                raise
+            print(f"[generate] 부분수정 에이전트 실패({agent_exc.code}): {agent_exc.message[:160]} "
+                  "→ muse-spark로 폴백 시도", flush=True)
+            try:
+                files, meta, used, warnings = await muse_edit.run_muse_edit(
+                    job, project, prompt_text, base_files, set_stage)
+            except GenerationError as muse_exc:
+                raise GenerationError(
+                    agent_exc.code,
+                    f"{agent_exc.message[:160]} / muse-spark 폴백도 실패: {muse_exc.message[:160]}") from muse_exc
+            warnings = [f"부분수정 에이전트 실패({agent_exc.code}) → muse-spark로 폴백"] + list(warnings)
+            if isinstance(meta, dict):
+                meta = {**meta, "muse_fallback": {"to": MUSE_MODEL, "from_code": agent_exc.code}}
+            return files, meta, used, warnings
     if settings.provider != "mock" and chosen == MULTI_AGENT:
         from . import pipeline  # 순환 import 방지
 
@@ -608,25 +645,51 @@ def next_model(job: dict) -> str:
     current = (job.get("model") or "").strip() or settings.default()
     if current in chain:
         index = chain.index(current)
-        return chain[index + 1] if index + 1 < len(chain) else ""
+        if index + 1 < len(chain):
+            return chain[index + 1]
+        if current in (MUSE_MODEL, CODEX_MODEL):
+            # muse-spark·codex-k12는 체인 맨 끝 — 실패하면 다른 업스트림(첫 후보)으로 폴백한다.
+            return next((name for name in chain if name not in (MUSE_MODEL, CODEX_MODEL)), "")
+        return ""
     return chain[0] if chain else ""
 
 
-def model_allowed(name: str) -> bool:
-    """UI에서 고를 수 있는 모델인지(3단 협업 + 설정된 업스트림의 모델 목록)."""
+def model_allowed(name: str, user: dict | None = None) -> bool:
+    """UI에서 고를 수 있는 모델인지(3단 협업 + 설정된 업스트림의 모델 목록).
+
+    개인 전용 모델(codex-k12)은 `MB_CODEX_OWNER_EMAILS` 에 있는 계정만 고를 수 있다.
+    """
     name = (name or "").strip()
     if name == MULTI_AGENT:
         return settings.provider != "mock"
+    if name == CODEX_MODEL and not settings.is_codex_owner((user or {}).get("email")):
+        return False
     return bool(name) and any(name in up.models for up in settings.upstreams())
+
+
+def _run_validator(validate, out: dict) -> tuple[bool, str]:
+    """호출부 구조 검증기 실행 — bool 또는 (bool, 이유) 를 돌려준다."""
+    if validate is None:
+        return True, ""
+    try:
+        verdict = validate(out)
+    except Exception as exc:  # noqa: BLE001 - 검증기 자체 예외는 실패로 본다
+        return False, f"검증기 오류: {type(exc).__name__}"
+    if isinstance(verdict, tuple):
+        return bool(verdict[0]), str(verdict[1] if len(verdict) > 1 else "")
+    return bool(verdict), ""
 
 
 async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
                      items: list[dict] | None = None, model: str | None = None,
-                     models: list[str] | None = None, timeout: float | None = None) -> dict:
+                     models: list[str] | None = None, timeout: float | None = None,
+                     validate=None, instructions: str | None = None) -> dict:
     """설정된 업스트림을 차례로 시도한다 — 1번(xinjianya chat) → 2번(jarvis responses).
 
     `model` 을 지정하면 그 모델을 먼저 시도하고, 실패하면 기본 체인으로 넘어간다.
     성공한 응답은 언제나 Responses API 모양(output_text/output[])으로 돌려준다.
+    `validate` 를 주면 응답이 구조 검증을 통과할 때만 채택한다 — muse-spark 같은 웹 모델이
+    잡담·깨진 코드 같은 "이상한 말"을 내면 실패 처리하고 다음 후보 업스트림으로 넘어간다.
     """
     if models:
         # 단계별 모델 목록이 주어지면 그 순서만 쓴다(3단 협업의 역할별 폴백).
@@ -639,33 +702,46 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
     last_error: GenerationError | None = None
     for index, (upstream, model) in enumerate(attempts):
         final = index == len(attempts) - 1
-        if upstream.mode == "muse" and muse_bridge.online_count() <= 0:
-            # 내장 muse-spark 브리지: 온라인 워커가 0명이면 기다리지 않고 0초 만에 건너뛴다.
-            print("[generate] muse-spark 워커 0명 → 즉시 건너뜀", flush=True)
-            last_error = GenerationError("muse_offline", "muse-spark 워커가 연결되어 있지 않습니다.")
+        if upstream.mode == "muse" and muse_bridge.online_count(model) <= 0:
+            # 내장 워커 브리지: 이 모델을 서빙하는 온라인 워커가 0명이면 기다리지 않고 0초 만에 건너뛴다.
+            print(f"[generate] {model} 워커 0명 → 즉시 건너뜀", flush=True)
+            last_error = GenerationError("muse_offline", f"{model} 워커가 연결되어 있지 않습니다.")
             if final:
                 raise last_error
             continue
         try:
+            extra = {"instructions": instructions} if instructions is not None else {}
             if upstream.mode == "muse":
-                out = await _post_muse(upstream, model, prompt_text, items, timeout)
+                out = await _post_muse(upstream, model, prompt_text, items, timeout, **extra)
             elif upstream.mode == "chat":
-                out = await _post_chat(upstream, model, prompt_text, tool_defs, items, timeout)
+                out = await _post_chat(upstream, model, prompt_text, tool_defs, items, timeout, **extra)
             else:
-                out = await _post_responses(upstream, model, prompt_text, tool_defs, items, timeout)
+                out = await _post_responses(upstream, model, prompt_text, tool_defs, items, timeout, **extra)
         except GenerationError as exc:
             last_error = exc
             print(f"[generate] {upstream.mode} {model} 실패({exc.code}): {exc.message[:160]}", flush=True)
             if final:
                 raise
             continue
-        if text_of(out).strip() or function_calls(out):
-            if isinstance(out, dict):
-                out["_model"] = model
-            return out
+        text_out = text_of(out).strip()
+        calls = function_calls(out)
+        if text_out or calls:
+            ok, reason = _run_validator(validate, out)
+            if ok:
+                if isinstance(out, dict):
+                    out["_model"] = model
+                return out
+            # 구조 검증 실패 — 이상한 응답은 채택하지 않고 다음 업스트림으로 폴백한다.
+            print(f"[generate] {upstream.mode} {model} 응답 검증 실패({reason or '구조 오류'}) → 다음 후보", flush=True)
+            last_error = GenerationError("invalid_output", f"모델 응답이 형식에 맞지 않습니다({reason or '구조 오류'}).")
+            if final:
+                raise last_error
+            continue
         print(f"[generate] {upstream.mode} {model} 빈 응답", flush=True)
         last_error = GenerationError("upstream", "모델이 빈 응답을 보냈습니다.")
         if final:
+            if validate is not None:
+                raise GenerationError("invalid_output", "모델 응답이 비어 있어 형식 검증을 통과하지 못했습니다.")
             if isinstance(out, dict):
                 out["_model"] = model
             return out
@@ -810,8 +886,8 @@ async def _post_muse(upstream, model: str, prompt_text: str, items: list[dict] |
 
     온라인 워커가 없으면 await 없이 즉시 실패한다(일반 파이프라인 지연 0).
     """
-    if muse_bridge.online_count() <= 0:
-        raise GenerationError("muse_offline", "muse-spark 워커가 연결되어 있지 않습니다.")
+    if upstream.mode == "muse" and muse_bridge.online_count(model) <= 0:
+        raise GenerationError("muse_offline", f"{model} 워커가 연결되어 있지 않습니다.")
     limit = float(timeout or getattr(settings, "muse_bridge_timeout", 0) or 300)
     try:
         result = await muse_bridge.manager.chat(
@@ -820,11 +896,15 @@ async def _post_muse(upstream, model: str, prompt_text: str, items: list[dict] |
     except muse_bridge.MuseBridgeError as exc:
         code = "upstream_timeout" if exc.code == "muse_timeout" else "upstream"
         raise GenerationError(code, exc.message) from exc
-    text = str(result.get("text") or "")
+    raw_text = str(result.get("text") or "")
+    # 이상한 말 방어: 제로폭 제거·잡담 잘라내기·코드펜스→<file> 블록 표준화를 여기서 한 번 거친다.
+    text = muse_guard.normalize_code_response(raw_text)
+    guard = {"worker": result.get("worker"), "chars_raw": len(raw_text), "chars_clean": len(text),
+             "chatter_removed": bool(raw_text) and text != muse_guard.clean_text(raw_text)}
     return {"output_text": text, "usage": result.get("usage") or {},
             "output": [{"type": "message", "role": "assistant",
                         "content": [{"type": "output_text", "text": text}]}],
-            "_model": model, "_muse": {"worker": result.get("worker")}}
+            "_model": model, "_muse": guard}
 
 
 async def _post_chat(upstream, model: str, prompt_text: str, tool_defs: list[dict] | None,
@@ -885,6 +965,18 @@ def function_calls(payload: dict) -> list[dict]:
             if isinstance(it, dict) and it.get("type") == "function_call" and it.get("name")]
 
 
+def _gateway_validator(out: dict) -> tuple[bool, str]:
+    """직접 생성 경로 응답 검증 — 파일 블록이 하나도 없으면 이상한 응답으로 본다."""
+    files, _deletes = parse_output(text_of(out))
+    return muse_guard.validate_file_list(files)
+
+
+def _repair_validator(out: dict) -> tuple[bool, str]:
+    """빌드 오류 수리 응답 검증 — CSS 등 비코드 파일만 고친 경우도 허용한다."""
+    files, _deletes = parse_output(text_of(out))
+    return muse_guard.validate_file_list(files, require_tsx=False)
+
+
 async def produce_gateway(job: dict, project: dict, prompt_text: str, base_files: list[dict], set_stage):
     used: list[dict] = []
     today = await tools.call("kst_now", {})
@@ -896,7 +988,7 @@ async def produce_gateway(job: dict, project: dict, prompt_text: str, base_files
         "lookup_docs", "web_fetch", "calc", "app_db_schema")
     defs = tools.tool_defs(list(names))
     model = (job.get("model") or "").strip() or settings.default()
-    payload = await call_model(prompt_text, tool_defs=defs, model=model)
+    payload = await call_model(prompt_text, tool_defs=defs, model=model, validate=_gateway_validator)
     calls = function_calls(payload)
     if calls and "<file path=" not in text_of(payload):
         set_stage("tools", "도구로 자료를 확인하는 중")
@@ -919,12 +1011,13 @@ async def produce_gateway(job: dict, project: dict, prompt_text: str, base_files
                       {"type": "function_call_output", "call_id": call_id,
                        "output": json.dumps(result, ensure_ascii=False)[:6000]}]
         set_stage("thinking", "도구 결과를 반영해 코드를 작성하는 중")
-        payload = await call_model(prompt_text, tool_defs=defs, items=items, model=model)
+        payload = await call_model(prompt_text, tool_defs=defs, items=items, model=model,
+                                   validate=_gateway_validator)
         if not text_of(payload).strip() and function_calls(payload):
-            payload = await call_model(prompt_text, model=model)
+            payload = await call_model(prompt_text, model=model, validate=_gateway_validator)
 
     set_stage("parsing", "코드를 파일로 정리하는 중")
-    raw = text_of(payload)
+    raw = muse_guard.normalize_code_response(text_of(payload))
     files, deletes = parse_output(raw)
     if job["kind"] == "edit" and files:
         files = merge_files(base_files, files, deletes)
@@ -979,8 +1072,8 @@ async def repair(job: dict, project: dict, files: list[dict], errors: list, stat
             from . import pipeline
 
             repair_model = pipeline.pick(pipeline.ARCHITECT_MODELS)
-        payload = await call_model(body, model=repair_model or None)
-        changed, deletes = parse_output(text_of(payload))
+        payload = await call_model(body, model=repair_model or None, validate=_repair_validator)
+        changed, deletes = parse_output(muse_guard.normalize_code_response(text_of(payload)))
         return merge_files(files, changed, deletes) if changed else []
     except GenerationError:
         return []

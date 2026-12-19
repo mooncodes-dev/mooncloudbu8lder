@@ -127,6 +127,20 @@ class WorkerState:
     def online(self, window: float) -> bool:
         return bool(self.last_poll and (time.time() - self.last_poll) < window)
 
+    def models(self) -> tuple[str, ...]:
+        """이 워커가 서빙하는 모델 목록 — info['models'] 가 없으면 기존처럼 muse-spark 만."""
+        raw = self.info.get("models") if isinstance(self.info, dict) else None
+        if isinstance(raw, str):
+            names = tuple(item.strip() for item in raw.split(",") if item.strip())
+        elif isinstance(raw, (list, tuple)):
+            names = tuple(str(item).strip() for item in raw if str(item).strip())
+        else:
+            names = ()
+        return names or (MUSE_MODEL,)
+
+    def serves(self, model: str) -> bool:
+        return (model or MUSE_MODEL) in self.models()
+
 
 class MuseBridge:
     """워커 목록·라운드 로빈 큐·롱폴·결과 청크 조립을 담당하는 인메모리 브리지."""
@@ -164,12 +178,15 @@ class MuseBridge:
         except (TypeError, ValueError):
             return DEFAULT_ONLINE_WINDOW
 
-    def online_workers(self) -> list[WorkerState]:
+    def online_workers(self, model: str | None = None) -> list[WorkerState]:
         window = self.online_window()
-        return [w for w in self.workers.values() if w.online(window)]
+        out = [w for w in self.workers.values() if w.online(window)]
+        if model:
+            out = [w for w in out if w.serves(model)]
+        return out
 
-    def online_count(self) -> int:
-        return len(self.online_workers())
+    def online_count(self, model: str | None = None) -> int:
+        return len(self.online_workers(model))
 
     def worker(self, name: str) -> WorkerState:
         if not NAME_RE.match(name or ""):
@@ -186,9 +203,9 @@ class MuseBridge:
         merged.update({str(k): v for k, v in (info or {}).items() if v not in (None, "")})
         state.info = merged
 
-    def _next_worker(self) -> WorkerState | None:
-        """온라인 워커들 사이에서 라운드 로빈으로 하나 고른다. 없으면 None(즉시)."""
-        online = self.online_workers()
+    def _next_worker(self, model: str = MUSE_MODEL) -> WorkerState | None:
+        """요청한 모델을 서빙하는 온라인 워커들 사이에서 라운드 로빈으로 하나 고른다. 없으면 None(즉시)."""
+        online = self.online_workers(model)
         if not online:
             return None
         index = self.rr_index % len(online)
@@ -208,13 +225,21 @@ class MuseBridge:
                 "pending": len(worker.pending),
                 "calls": worker.calls,
                 "errors": worker.errors,
+                "models": list(worker.models()),
                 "info": worker.info,
             })
+        by_model: dict[str, int] = {}
+        for worker in self.workers.values():
+            if not worker.online(window):
+                continue
+            for name in worker.models():
+                by_model[name] = by_model.get(name, 0) + 1
         return {
             "ok": True,
             "model": MUSE_MODEL,
             "enabled": bool((getattr(settings, "muse_bridge_token", "") or "").strip()),
             "online": sum(1 for w in workers if w["online"]),
+            "online_by_model": by_model,
             "total": len(workers),
             "waiters": len(self.waiters),
             "calls": self.calls,
@@ -231,9 +256,9 @@ class MuseBridge:
         """온라인 워커 하나에 LLM 요청을 넣고 결과를 기다린다.
 
         - 워커가 없으면 await 없이 즉시 MuseBridgeError("muse_no_workers").
-        - 결과는 {"text", "usage", "worker"} 모양.
+        - 결과는 {"text", "usage", "worker"} 모양. `model` 을 서빙한다고 등록한 워커에만 보낸다.
         """
-        worker = self._next_worker()
+        worker = self._next_worker(model)
         if worker is None:
             raise MuseBridgeError("muse_no_workers", "연결된 muse-spark 워커가 없습니다.")
         if worker.event is None:
@@ -351,8 +376,9 @@ class MuseBridge:
 manager = MuseBridge()
 
 
-def online_count() -> int:
-    return manager.online_count()
+def online_count(model: str | None = None) -> int:
+    """온라인 워커 수 — model 을 주면 그 모델을 서빙하는 워커만 센다."""
+    return manager.online_count(model)
 
 
 # ── HTTP ─────────────────────────────────────────────────────────────────
@@ -398,7 +424,7 @@ async def bridge_poll(request: Request):
         wait = float(request.query_params.get("wait") or body.get("wait") or DEFAULT_WAIT)
     except (TypeError, ValueError):
         wait = DEFAULT_WAIT
-    info = {k: request.query_params.get(k) for k in ("host", "target", "version", "backend", "calls", "errors")
+    info = {k: request.query_params.get(k) for k in ("host", "target", "version", "backend", "models", "calls", "errors")
             if request.query_params.get(k)}
     if not info and isinstance(body.get("info"), dict):
         info = body["info"]

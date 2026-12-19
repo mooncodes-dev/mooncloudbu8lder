@@ -199,7 +199,12 @@ def test_http_longpoll_chunked_roundtrip_through_call_model(monkeypatch):
             payload = await generation.call_model("안녕 muse", models=["muse-spark"], timeout=5)
             await worker_task
             assert payload["_model"] == "muse-spark"
-            assert generation.text_of(payload) == long_text
+            cleaned = generation.text_of(payload)
+            # 가드레일: 앞의 잡담("완료된 코드입니다.")을 잘라내고 중복 파일 블록은 마지막 것만 남긴다
+            assert "완료된 코드입니다" not in cleaned
+            assert cleaned.startswith('<file path="src/App.tsx">') and cleaned.count("<file ") == 1
+            assert "export default function App" in cleaned
+            assert payload["_muse"]["chatter_removed"] is True
             assert payload["usage"]["total_tokens"] == 50
             assert payload["_muse"]["worker"] == "mock-w1"
 

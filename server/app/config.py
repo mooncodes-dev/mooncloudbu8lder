@@ -135,9 +135,14 @@ PLANS: dict[str, dict] = {
 MULTI_AGENT = "multi-agent-team"
 # 내장 muse-spark 워커 브리지(Muse 샌드박스 GET 롱폴 워커)로 서빙하는 모델.
 MUSE_MODEL = "muse-spark"
+# 개인 전용 codex CLI(K12 ChatGPT 구독) → 로컬 래퍼/워커 → 브리지로 서빙하는 모델.
+# `MB_CODEX_OWNER_EMAILS` 에 적힌 계정만 쓰거나 볼 수 있다(외부 공개·재판매 금지).
+CODEX_MODEL = "codex-k12"
+PERSONAL_MODELS = (CODEX_MODEL,)
 MODEL_BASE_CREDITS = {
     MULTI_AGENT: 3,                            # 3단 협업(총괄·백엔드·프런트) 기본 3크레딧
     MUSE_MODEL: 1,                             # Muse 워커 브리지(웹 모델) — Flash 등급
+    CODEX_MODEL: 1,                            # 개인 전용 codex CLI 워커
     "nvidia/nemotron-3-ultra-550b-a55b": 3,   # 550B ultra — 대형 모델 등급
     "moonshotai/kimi-k3.1-pro": 2,
     "minimaxai/minimax-m3.1-flash": 1,
@@ -214,6 +219,7 @@ PAID_PLANS = ("pro", "studio")
 MODEL_LABELS = {
     MULTI_AGENT: "🤝 3단 협업 · 프런트 GPT-6.1 Sol",
     MUSE_MODEL: "Muse Spark (뮤즈 워커)",
+    CODEX_MODEL: "Codex · GPT-6.3 Astra (개인 전용)",
     "nvidia/nemotron-3-ultra-550b-a55b": "Nemotron 3 Ultra 550B",
     "moonshotai/kimi-k3.1-pro": "Kimi K3.1 Pro",
     "minimaxai/minimax-m3.1-flash": "MiniMax M3.1 Flash",
@@ -332,6 +338,8 @@ class Settings:
     muse_bridge_token: str = ""
     muse_bridge_timeout: float = 300.0        # 워커 1명당 응답 대기 상한(초)
     muse_bridge_online_window: float = 75.0   # 마지막 롱폴이 이 시간 안이면 온라인
+    # 개인 전용 codex-k12 모델을 쓸 수 있는 계정 이메일(쉼표 구분) — 비면 모델 등록 안 함.
+    codex_owner_emails: tuple[str, ...] = ()
     max_concurrency: int = 2
     queue_wait: float = 180.0
     node_bin: str = "node"
@@ -425,6 +433,7 @@ class Settings:
             muse_bridge_token=_env("MB_MUSE_BRIDGE_TOKEN"),
             muse_bridge_timeout=float(_env("MB_MUSE_BRIDGE_TIMEOUT", "300") or 300),
             muse_bridge_online_window=float(_env("MB_MUSE_BRIDGE_ONLINE_WINDOW", "75") or 75),
+            codex_owner_emails=tuple(x.strip().lower() for x in _env("MB_CODEX_OWNER_EMAILS").split(",") if x.strip()),
             max_concurrency=_int("MB_MAX_CONCURRENCY", 2),
             queue_wait=float(_env("MB_QUEUE_WAIT", "180") or 180),
             node_bin=_env("MB_NODE_BIN", "node"),
@@ -527,7 +536,16 @@ class Settings:
             # (온라인 워커가 0명이면 call_model 이 0초 만에 건너뛴다.)
             out.append(Upstream(url="muse-bridge://" + MUSE_MODEL, key=self.muse_bridge_token,
                                 mode="muse", models=(MUSE_MODEL,), reasoning=""))
+        if self.muse_bridge_token and self.codex_owner_emails:
+            # 개인 전용 codex CLI 워커(codex-k12) — 소유자 이메일이 설정된 경우에만 모델을 등록한다.
+            out.append(Upstream(url="muse-bridge://" + CODEX_MODEL, key=self.muse_bridge_token,
+                                mode="muse", models=(CODEX_MODEL,), reasoning=""))
         return out
+
+    def is_codex_owner(self, email: str | None) -> bool:
+        """개인 전용 codex-k12 모델을 쓸 수 있는 계정인지."""
+        address = (email or "").strip().lower()
+        return bool(address) and address in self.codex_owner_emails
 
     def resolved_gateway_mode(self) -> str:
         """업스트림 API 모양 — MB_GATEWAY_MODE 가 없으면 URL 로 판별한다."""
@@ -546,6 +564,8 @@ class Settings:
                            "api": "pipeline", "credits": credit_base(MULTI_AGENT)})
             for upstream in self.upstreams():
                 for name in upstream.models:
+                    if name in PERSONAL_MODELS:
+                        continue  # 개인 전용 모델은 공개 목록에 내리지 않는다
                     if any(m["id"] == name for m in models):
                         continue
                     models.append({"id": name, "label": MODEL_LABELS.get(name, name),
@@ -567,6 +587,20 @@ class Settings:
                 "rate": clamp_rate(self.partner_rate),
             },
         }
+
+    def personal_models_for(self, user: dict | None) -> list[dict]:
+        """로그인한 개인 소유자 계정에만 내려주는 모델 목록(codex-k12 등)."""
+        if self.provider == "mock" or not user:
+            return []
+        if not self.is_codex_owner(user.get("email")):
+            return []
+        names = {name for upstream in self.upstreams() for name in upstream.models}
+        out: list[dict] = []
+        for name in PERSONAL_MODELS:
+            if name in names:
+                out.append({"id": name, "label": MODEL_LABELS.get(name, name), "api": "muse",
+                            "credits": credit_base(name), "personal": True})
+        return out
 
 
 settings = Settings.from_env()

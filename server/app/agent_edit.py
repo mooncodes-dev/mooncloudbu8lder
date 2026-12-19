@@ -10,6 +10,9 @@
 - 키는 환경변수(XINGCHI_API_KEY / JARVIS_API_KEY)로만 들어온다. 코드에 하드코딩하지 않는다.
 - 도구 결과를 items 에 function_call/function_call_output 으로 쌓아 다음 턴에 되돌려 준다.
   (도구를 흉내 내는 우회가 아니라, 실제 파일을 읽고 고치는 호출이다.)
+- muse-spark(웹 채팅 워커)는 도구 호출이 안 되므로 이 루프에 넣지 않고, 가드레일을 거치는
+  별도 `muse_edit` 경로로 처리한다(produce() 가 연결: muse-spark 선택 시 muse_edit 우선→
+  실패하면 이 에이전트로 폴백, 기본 에이전트 실패 시엔 온라인 muse 워커가 있을 때만 폴백).
 """
 from __future__ import annotations
 

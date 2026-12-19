@@ -23,7 +23,7 @@ import json
 import re
 from typing import Any
 
-from . import tools
+from . import muse_guard, tools
 from .config import MUSE_MODEL, settings
 from .generation import (
     GenerationError,
@@ -111,7 +111,13 @@ def _sum_usage(total: dict, usage: dict) -> dict:
 
 
 def _json_block(text: str) -> dict:
-    """모델 응답에서 첫 JSON 오브젝트를 꺼낸다(코드펜스·설명 섞여도)."""
+    """모델 응답에서 첫 JSON 오브젝트를 꺼낸다(코드펜스·설명·잡담 섞여도).
+
+    muse_guard.extract_json 이 문자열 안의 중괄호에 속지 않고 raw_decode 로 찾는다.
+    """
+    data = muse_guard.extract_json(text)
+    if isinstance(data, dict):
+        return data
     raw = (text or "").strip()
     raw = re.sub(r"^```[a-zA-Z]*\n?|```$", "", raw, flags=re.MULTILINE)
     start = raw.find("{")
@@ -148,7 +154,8 @@ async def _architect(prompt_text: str, model: str, timeout: float | None = None)
         "backend 역할 파일은 타입·상태·데이터 로직, frontend 역할 파일은 화면·컴포넌트·스타일입니다. "
         "파일은 6~12개, 항상 src/App.tsx 와 src/main.tsx 를 포함하고, src/lib/db.ts 는 만들지 마세요(서버가 넣습니다)."
     )
-    payload = await call_model(ask, models=[model], timeout=timeout or step_timeout())
+    payload = await call_model(ask, models=[model], timeout=timeout or step_timeout(),
+                               validate=lambda out: muse_guard.validate_spec(text_of(out)))
     text = text_of(payload)
     spec = _json_block(text)
     if not spec.get("files"):
@@ -162,11 +169,17 @@ def _model_used(payload: dict, default: str) -> str:
     return str(name or default)
 
 
+def _files_validator(out: dict) -> tuple[bool, str]:
+    """단계 응답에서 파일 블록을 꺼낼 수 있는지 — 이상한 말·깨진 응답은 실패로 본다."""
+    files, _deletes = parse_output(text_of(out))
+    return muse_guard.validate_file_list(files)
+
+
 async def _files_of_step(step_prompt: str, models: list[str], tool_defs: list[dict] | None,
                          project: dict, usage_total: dict, used: list[dict],
                          timeout: float | None = None) -> tuple[list[dict], str]:
     payload = await call_model(step_prompt, tool_defs=tool_defs, models=models,
-                               timeout=timeout or step_timeout())
+                               timeout=timeout or step_timeout(), validate=_files_validator)
     _sum_usage(usage_total, payload.get("usage") or {})
     from .generation import function_calls
 
@@ -190,7 +203,7 @@ async def _files_of_step(step_prompt: str, models: list[str], tool_defs: list[di
                       {"type": "function_call_output", "call_id": call_id,
                        "output": json.dumps(result, ensure_ascii=False)[:6000]}]
         payload = await call_model(step_prompt, tool_defs=tool_defs, items=items, models=models,
-                                   timeout=timeout or step_timeout())
+                                   timeout=timeout or step_timeout(), validate=_files_validator)
         _sum_usage(usage_total, payload.get("usage") or {})
     files, _deletes = parse_output(text_of(payload))
     return files, _model_used(payload, models[0] if models else "")

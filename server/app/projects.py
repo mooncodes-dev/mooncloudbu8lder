@@ -252,7 +252,7 @@ async def create_project(request: Request):
     from . import generation as _generation
 
     model = str(body.get("model") or "").strip()
-    if model and not _generation.model_allowed(model):
+    if model and not _generation.model_allowed(model, user):
         return http.error(422, "invalid_model", "지원하지 않는 모델입니다.")
     name = str(body.get("name") or "").strip()[:60] or (template or {}).get("title") or prompt[:24]
     now, pid = db.now_ms(), db.new_id("prj")
@@ -367,7 +367,7 @@ async def generate(project_id: str, request: Request):
     from . import generation
 
     model = str((body or {}).get("model") or "").strip() if isinstance(body, dict) else ""
-    if model and not generation.model_allowed(model):
+    if model and not generation.model_allowed(model, user):
         return http.error(422, "invalid_model", "지원하지 않는 모델입니다.")
     result = generation.create_job(project_id=project_id, user=user, kind="edit", prompt=prompt,
                                    request_ip=http.client_ip(request), model=model)

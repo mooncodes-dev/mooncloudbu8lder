@@ -531,6 +531,12 @@ export const referralCode = captureReferral();
       state.limits = current.limits;
       state.usage = current.usage;
       state.csrf = current.csrf;
+      // 개인 전용 모델(codex-k12 등)은 소유자 계정 세션에만 내려온다 — 모델 선택기에 합친다.
+      if (state.config && Array.isArray(current.personalModels) && current.personalModels.length) {
+        const known = new Set((state.config.models || []).map(m => m.id));
+        state.config.models = [...(state.config.models || []),
+          ...current.personalModels.filter(m => !known.has(m.id))];
+      }
     }
   } catch {}
   await render();

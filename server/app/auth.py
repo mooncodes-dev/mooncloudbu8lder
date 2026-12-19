@@ -162,7 +162,9 @@ def session(request: Request):
         return JSONResponse({"user": None}, headers={"Cache-Control": "no-store"})
     csrf = request.cookies.get(deps.CSRF_COOKIE) or security.new_csrf()
     response = JSONResponse({"user": deps.user_public(user), "limits": deps.limits_for(user),
-                             "usage": deps.usage_for(user), "csrf": csrf}, headers={"Cache-Control": "no-store"})
+                             "usage": deps.usage_for(user), "csrf": csrf,
+                             "personalModels": settings.personal_models_for(user)},
+                            headers={"Cache-Control": "no-store"})
     if not request.cookies.get(deps.CSRF_COOKIE):
         _cookie(response, deps.CSRF_COOKIE, csrf)
     return response
@@ -173,7 +175,9 @@ def me(request: Request):
     user = deps.require_user(request)
     csrf = request.cookies.get(deps.CSRF_COOKIE) or security.new_csrf()
     response = JSONResponse({"user": deps.user_public(user), "limits": deps.limits_for(user),
-                             "usage": deps.usage_for(user), "csrf": csrf}, headers={"Cache-Control": "no-store"})
+                             "usage": deps.usage_for(user), "csrf": csrf,
+                             "personalModels": settings.personal_models_for(user)},
+                            headers={"Cache-Control": "no-store"})
     if not request.cookies.get(deps.CSRF_COOKIE):
         _cookie(response, deps.CSRF_COOKIE, csrf)
     return response
