@@ -26,7 +26,7 @@ from .config import CODEX_MODEL, MUSE_MODEL, settings
 from .generation import GenerationError, parse_output
 
 # muse 워커에 넣는 프로젝트 파일 내용 상한(문자). 초과하면 요청 관련 파일 우선으로 자른다.
-MAX_PROMPT_FILE_CHARS = 42_000
+MAX_PROMPT_FILE_CHARS = 24_000
 MAX_NEW_FILES = 6
 DELETE_WORDS = ("삭제", "지워", "지우", "없애", "빼줘", "빼 줘", "제거", "delete", "remove")
 
@@ -54,7 +54,8 @@ MUSE_EDIT_SYSTEM = """당신은 Moon Builder Cloud의 부분수정 코딩 엔지
 def _pick_files(base_files: list[dict], user_prompt: str) -> tuple[list[dict], list[str]]:
     """프롬프트에 넣을 파일 — 요청에 언급된 파일·App.tsx·index.css 우선, 예산 내로 자른다.
 
-    (선택된 파일 목록, 내용이 잘린 파일 경로 목록)을 돌려준다.
+    파일은 **전체 내용이 들어가는 것만** 포함한다(잘린 파일을 주면 모델이 잘린 내용을 그대로 되돌려 빌드가 깨진다).
+    (선택된 파일 목록, 예산 때문에 내용을 못 넣고 목록에만 남긴 파일 경로 목록)을 돌려준다.
     """
     files = [f for f in base_files
              if isinstance(f, dict) and f.get("path") and f.get("path") != "src/lib/db.ts"
@@ -74,32 +75,30 @@ def _pick_files(base_files: list[dict], user_prompt: str) -> tuple[list[dict], l
 
     ordered = sorted(files, key=rank)
     chosen: list[dict] = []
-    truncated: list[str] = []
+    skipped: list[str] = []
     used = 0
     for item in ordered:
         content = item["content"]
-        room = MAX_PROMPT_FILE_CHARS - used
-        if room < 400:
-            break
-        if len(content) > room:
-            content = content[:room] + "\n/* … (이하 생략) … */"
-            truncated.append(item["path"])
+        if used + len(content) > MAX_PROMPT_FILE_CHARS:
+            skipped.append(item["path"])
+            continue
         chosen.append({"path": item["path"], "content": content})
         used += len(content)
-    return chosen, truncated
+    return chosen, skipped
 
 
 def edit_prompt(user_prompt: str, base_files: list[dict], project_name: str) -> str:
-    chosen, partial = _pick_files(base_files, user_prompt)
+    chosen, skipped = _pick_files(base_files, user_prompt)
     listing = "\n".join(f"- {f['path']} ({len(f.get('content') or '')}자)" for f in chosen) or "- (없음)"
+    if skipped:
+        listing += "\n(분량 때문에 내용을 빼놓은 파일: " + ", ".join(skipped) + " — 고칠 필요가 있으면 새 내용 전체를 쓰세요)"
     body = "\n\n".join(
         f'<file path="{f["path"]}">\n{f["content"]}\n</file>' for f in chosen)
-    note = ("\n(위에 내용이 잘린 파일: " + ", ".join(partial) + " — 고칠 파일은 전체 내용을 새로 쓰세요)") if partial else ""
     return (
         "[수정 요청]\n" + (user_prompt or "").strip() + "\n\n"
         f"[앱 이름] {project_name or ''}\n"
         "[현재 파일 목록]\n" + listing + "\n\n"
-        "[현재 파일 내용]\n" + body + note + "\n\n"
+        "[현재 파일 내용]\n" + body + "\n\n"
         "위 프로젝트에서 [수정 요청]에 해당하는 부분만 고치세요. 바꾼 파일만 파일 블록으로 출력하고 설명은 쓰지 마세요."
     )
 
