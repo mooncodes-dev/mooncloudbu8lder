@@ -539,5 +539,10 @@ export const referralCode = captureReferral();
       }
     }
   } catch {}
+  // 생성·코드수정 엔진 선택기 목록(개인 전용 codex 는 소유자 세션에만 내려온다) + 온라인 워커 수
+  try {
+    const eng = await api('/api/engines').catch(() => null);
+    if (eng?.engines) { state.engines = eng.engines; state.engineWorkers = eng.workers || null; }
+  } catch {}
   await render();
 })();

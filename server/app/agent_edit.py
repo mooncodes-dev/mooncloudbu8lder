@@ -23,7 +23,7 @@ import time
 from typing import Any
 
 from . import generation
-from .config import Upstream, settings
+from .config import CODEX_MODEL, Upstream, settings
 from .generation import GenerationError, function_calls, text_of
 
 AGENT_INSTRUCTIONS = """당신은 Moon Builder Cloud의 '부분수정 코딩 에이전트'입니다.
@@ -102,24 +102,38 @@ def agent_upstreams() -> list[Upstream]:
     return out
 
 
-def agent_attempts() -> list[tuple[Upstream, str]]:
+def agent_attempts(public_only: bool = False) -> list[tuple[Upstream, str]]:
     """(업스트림, 모델) 시도 순서 — 성치의 모델들을 먼저, 그다음 jarvisai.
 
     `MB_AGENT_LAST_RESORT_MODELS` 를 지정하면 그 모델들을 맨 뒤에 붙인다(기본은 비어 있음 =
     명세대로 성치→jarvisai 만). 같은 모델 이름을 여러 업스트림이 서빙하면(예: gpt-6.1-sol →
     jarvisai·openminds·kakou) 업스트림 순서대로 모두 이어서 시도한다 — 한 곳이 403/429/503/
     타임아웃으로 죽어도 살아 있는 다른 제공자로 자동 폴백된다.
+
+    `public_only=True` 면 공익 API 엔진: 성치(agent_url)를 건너뛰고 `MB_AGENT_LAST_RESORT_MODELS`
+    순서대로 공익 업스트림(jarvis·openminds·kakou·NVIDIA 등)만 쓰고, 남은 공익 모델을 뒤에 붙인다.
     """
     attempts: list[tuple[Upstream, str]] = []
-    for upstream in agent_upstreams():
-        for model in upstream.models:
-            attempts.append((upstream, model))
+    if not public_only:
+        for upstream in agent_upstreams():
+            for model in upstream.models:
+                attempts.append((upstream, model))
     seen = {(up.url, model) for up, model in attempts}
     for name in tuple(settings.agent_last_resort_models or ()):
         for upstream in settings.upstreams():
             if getattr(upstream, "mode", "") == "muse":
                 continue  # 부분수정 도구 루프에는 muse-spark 워커 브리지를 쓰지 않는다
             if name in upstream.models and (upstream.url, name) not in seen:
+                attempts.append((upstream, name))
+                seen.add((upstream.url, name))
+    if public_only:
+        # 마지막 폴백 목록에 없는 공익 모델도 뒤에 이어서 시도한다(개인 전용 모델은 제외).
+        for upstream in settings.upstreams():
+            if getattr(upstream, "mode", "") == "muse":
+                continue
+            for name in upstream.models:
+                if name == CODEX_MODEL or (upstream.url, name) in seen:
+                    continue
                 attempts.append((upstream, name))
                 seen.add((upstream.url, name))
     return attempts
@@ -315,9 +329,9 @@ async def _call_once(attempts: list[tuple[Upstream, str]], prompt_text: str, ite
 
 
 async def run_edit_agent(job: dict, project: dict, prompt_text: str, base_files: list[dict],
-                         set_stage) -> tuple[list[dict], dict, list[dict], list[str]]:
+                         set_stage, public_only: bool = False) -> tuple[list[dict], dict, list[dict], list[str]]:
     """부분수정 실행 — (files, meta, used_tools, warnings)."""
-    attempts = agent_attempts()
+    attempts = agent_attempts(public_only=public_only)
     if not attempts:
         raise GenerationError("config", "부분수정 에이전트 업스트림 키가 서버에 설정되지 않았습니다.", 500)
     workspace = _Files(base_files, project, str(job.get("id") or "job"))

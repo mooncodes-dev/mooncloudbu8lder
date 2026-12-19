@@ -134,10 +134,20 @@ export default async function render(root, ctx) {
       `<option value="${e(choice.id)}"${choice.id === selected ? ' selected' : ''}>${e(choice.label || choice.id)}${choice.credits ? ` · ${choice.credits}크레딧` : ''}</option>`).join('')}</select>`;
   }
 
+  function engineSelect(engines, selected) {
+    if (!engines.length) return '<select name="engine" disabled><option value="auto">자동 (기본 체인)</option></select>';
+    return `<select name="engine">${engines.map(en =>
+      `<option value="${e(en.id)}"${en.id === selected ? ' selected' : ''}>${e(en.label || en.id)}${en.online != null ? ` · ${e(en.status || (en.online ? `온라인 ${en.online}명` : '오프라인'))}` : ''}${en.credits ? ` · ${en.credits}크레딧` : ''}</option>`).join('')}</select>`;
+  }
+
   function newApp() {
     const choices = state.config?.models || [];
+    const engines = state.engines || [];
     const presetPrompt = takePreset('mb_prompt');
-    const presetModel = takePreset('mb_model') || state.config?.model || choices[0]?.id || '';
+    const presetModelRaw = takePreset('mb_model');
+    const presetModel = presetModelRaw || state.config?.model || choices[0]?.id || '';
+    const presetEngine = presetModelRaw === 'muse-spark' ? 'muse-spark'
+      : presetModelRaw === 'codex-k12' ? 'codex-astra' : 'auto';
     const samples = [
       ['프로젝트 보드', '팀원이 담당자와 마감일을 지정하고 할 일을 단계별로 옮길 수 있는 프로젝트 보드를 만들어 주세요.'],
       ['예약 관리', '고객이 날짜와 시간을 선택해 예약하고 관리자가 일정을 달력에서 확인하는 앱을 만들어 주세요.'],
@@ -152,8 +162,9 @@ export default async function render(root, ctx) {
           `<button type="button" class="prompt-sample" data-sample="${i}">${e(title)}</button>`).join('')}</div>
         <div class="row-between gap">
           <label class="field grow">앱 이름 (선택)<input name="name" placeholder="앱 이름을 입력하세요"></label>
-          <label class="field">모델 ${modelSelect(choices, presetModel)}</label>
+          <label class="field">엔진 ${engines.length ? engineSelect(engines, presetEngine) : modelSelect(choices, presetModel)}</label>
         </div>
+        <div class="small muted" data-engine-hint>${e(engines.find(en => en.id === presetEngine)?.description || '')}</div>
         <div class="row-between"><strong>템플릿 (선택)</strong>
           <a class="small" href="/app/templates" data-templates>템플릿 전체 보기</a></div>
         <div class="tpl-picker">${templates.map((t, i) => `<button class="tpl-pick" type="button" data-template="${i}" aria-pressed="false">
@@ -173,12 +184,17 @@ export default async function render(root, ctx) {
     const picks = form.querySelectorAll('[data-template]');
     let templateId = null;
     const modelBox = form.elements.model;
+    const engineBox = form.elements.engine;
+    const engineHint = form.querySelector('[data-engine-hint]');
     const submitLabel = () => {
-      const picked = choices.find(c => c.id === modelBox?.value);
+      const picked = engines.length ? engines.find(en => en.id === engineBox?.value)
+        : choices.find(c => c.id === modelBox?.value);
       const cost = picked?.credits || 1;
+      if (engineHint) engineHint.textContent = picked?.description || '';
       submit.textContent = submit.disabled ? submit.textContent : `새 앱 만들기 · ${cost}크레딧`;
     };
     modelBox?.addEventListener('change', submitLabel);
+    engineBox?.addEventListener('change', submitLabel);
     submitLabel();
     form.querySelector('[data-cancel]').addEventListener('click', () => closeModal());
     form.querySelector('[data-templates]').addEventListener('click', event => {
@@ -222,7 +238,7 @@ export default async function render(root, ctx) {
       event.preventDefault();
       if (submit.disabled) return;
       const body = { prompt: prompt.value.trim(), name: form.elements.name.value.trim(), templateId,
-        model: form.elements.model?.value || '' };
+        ...(engines.length ? { engine: form.elements.engine?.value || 'auto' } : { model: form.elements.model?.value || '' }) };
       if (body.prompt.length < 10) {
         alert.textContent = '앱 설명을 10자 이상 입력해 주세요.';
         alert.hidden = false;

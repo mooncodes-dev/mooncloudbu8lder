@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request
 
 from . import db, deps, http
 from .config import RESERVED_SLUGS, ROOT, settings
+from .engines import ENGINE_PUBLIC
 
 router = APIRouter(prefix="/api/projects")
 
@@ -252,7 +253,17 @@ async def create_project(request: Request):
     from . import generation as _generation
 
     model = str(body.get("model") or "").strip()
+    engine = str(body.get("engine") or "").strip()
+    if engine:
+        from . import engines as _engines
+
+        resolved, engine_error = _engines.resolve_create_model(engine, user)
+        if engine_error:
+            return http.error(422, "invalid_engine", engine_error)
+        model = resolved
     if model and not _generation.model_allowed(model, user):
+        return http.error(422, "invalid_model", "지원하지 않는 모델입니다.")
+    if model == ENGINE_PUBLIC:
         return http.error(422, "invalid_model", "지원하지 않는 모델입니다.")
     name = str(body.get("name") or "").strip()[:60] or (template or {}).get("title") or prompt[:24]
     now, pid = db.now_ms(), db.new_id("prj")
@@ -367,6 +378,14 @@ async def generate(project_id: str, request: Request):
     from . import generation
 
     model = str((body or {}).get("model") or "").strip() if isinstance(body, dict) else ""
+    engine = str((body or {}).get("engine") or "").strip() if isinstance(body, dict) else ""
+    if engine:
+        from . import engines as _engines
+
+        resolved, engine_error = _engines.resolve_edit_model(engine, user)
+        if engine_error:
+            return http.error(422, "invalid_engine", engine_error)
+        model = resolved
     if model and not generation.model_allowed(model, user):
         return http.error(422, "invalid_model", "지원하지 않는 모델입니다.")
     result = generation.create_job(project_id=project_id, user=user, kind="edit", prompt=prompt,

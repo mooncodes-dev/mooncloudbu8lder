@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import billing, db, deps, http, llm_chat, muse_bridge, muse_guard, tools
 from .config import CODEX_MODEL, MUSE_MODEL, MULTI_AGENT, ROOT, credit_base, credit_estimate, settings
+from .engines import ENGINE_PUBLIC
 from .prompt import SYSTEM, build_prompt
 from ..replay import sample_app
 
@@ -581,6 +582,11 @@ async def produce(job: dict, project: dict, prompt_text: str, base_files: list[d
         # muse_edit 경로를 먼저 시도하고, 실패하면 같은 에이전트로 폴백한다.
         from . import agent_edit, muse_edit  # 순환 import 방지
 
+        if chosen == ENGINE_PUBLIC:
+            # 공익 API 엔진 — 성치·개인 워커를 제외한 공익 업스트림만 쓰는 도구 호출 에이전트
+            return await agent_edit.run_edit_agent(job, project, prompt_text, base_files, set_stage,
+                                                   public_only=True)
+
         if chosen in (MUSE_MODEL, CODEX_MODEL):
             try:
                 return await muse_edit.run_muse_edit(job, project, prompt_text, base_files, set_stage,
@@ -664,6 +670,8 @@ def model_allowed(name: str, user: dict | None = None) -> bool:
         return settings.provider != "mock"
     if name == CODEX_MODEL and not settings.is_codex_owner((user or {}).get("email")):
         return False
+    if name == ENGINE_PUBLIC:
+        return True  # 공익 API 엔진(코드수정 전용 의사 모델)
     return bool(name) and any(name in up.models for up in settings.upstreams())
 
 

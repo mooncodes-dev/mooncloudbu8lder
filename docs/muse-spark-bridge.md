@@ -54,6 +54,23 @@ Moon Builder Cloud 서버 자체가 Muse 샌드박스(이그레스가 GET 위주
 - `codex-k12`: `MB_CODEX_OWNER_EMAILS` 소유자 계정만 `model_allowed()` 를 통과한다.
   로그인한 소유자에게는 `/api/auth/session`·`/api/auth/me` 의 `personalModels` 로 모델 선택기에 내려간다.
 
+## 생성·코드수정 엔진 선택기 (`server/app/engines.py`)
+
+에디터의 **코드수정(부분수정)** 과 새 앱 생성 모달에서 엔진을 고른다. 목록은 `GET /api/engines`
+(로그인 세션 기준 — `codex-astra` 는 소유자에게만 노출, 온라인 워커 수 포함).
+
+| engine id | 라벨 | 생성 시 | 코드수정 시 |
+|---|---|---|---|
+| `auto` | 자동 (기본 체인) | 서버 기본 모델 | 기본 부분수정 에이전트(성치→jarvis→공익), 실패하고 Muse 워커가 온라인이면 muse-spark 폴백 |
+| `codex-astra` | Codex Astra (gpt-6.3-astra · 본인 전용) | `codex-k12` | `muse_edit(model=codex-k12)` → 실패 시 기본 에이전트 폴백 |
+| `muse-spark` | Muse Spark (뮤즈 워커) | `muse-spark` | `muse_edit(model=muse-spark)` → 실패 시 기본 에이전트 폴백 |
+| `public-api` | 공익 API (Jarvis · Kakou · OpenMinds) | `gpt-6.1-sol` | 성치·개인 워커를 제외한 공익 업스트림만 쓰는 도구 호출 에이전트(`public_only=True`) |
+
+- `POST /api/projects` · `POST /api/projects/{id}/generate` 둘 다 `engine` 파라미터를 받는다(기존 `model` 도 계속 동작).
+- 고른 워커가 오프라인이면 서버는 0초 만에 다음 체인으로 폴백하고, 잡 결과 `warnings`·`muse_fallback`·
+  버전 note 에 어떤 엔진이 왜 폴백됐는지 남긴다.
+- `/api/engines` 응답의 `workers`(`museOnline`·`codexOnline`)로 에디터·생성 모달에 온라인 워커 수를 보여 준다.
+
 ## 워커 실행 (Muse 샌드박스 · 로컬 · codex)
 
 표준 라이브러리만 쓰는 `muse_render_worker.py` 가 GET 만으로 폴링·결과 전송을 한다.

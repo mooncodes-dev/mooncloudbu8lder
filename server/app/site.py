@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 
 from . import VERSION as PKG_VERSION
 from . import db, http
-from .config import ROOT, settings
+from .config import CODEX_MODEL, MUSE_MODEL, ROOT, settings
 from .generation import build_path
 from .projects import project_view, templates
 
@@ -61,6 +61,20 @@ def api_templates():
 @router.get("/api/public/config")
 def api_config():
     return {**settings.public(), "plans": templates().get("version", 1)}
+
+
+@router.get("/api/engines")
+def api_engines(request: Request):
+    """생성·코드수정 엔진 선택기 목록 — 로그인한 사용자 기준(개인 전용 codex 는 소유자에게만)."""
+    from . import deps, engines, muse_bridge
+
+    user = deps.optional_user(request)
+    items = engines.list_engines(user)
+    return JSONResponse({
+        "engines": items,
+        "workers": {"museOnline": muse_bridge.online_count(MUSE_MODEL),
+                    "codexOnline": muse_bridge.online_count(CODEX_MODEL)},
+    }, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/public/stats")

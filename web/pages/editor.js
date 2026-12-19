@@ -32,6 +32,15 @@ export default async function render(root, ctx) {
     root.innerHTML = `<div class="empty"><p>${h(err.message || '프로젝트를 불러오지 못했습니다.')}</p><a class="btn" href="/app">프로젝트 목록으로</a></div>`;
     return;
   }
+  const engineData = await api('/api/engines').catch(() => null);
+  if (engineData?.engines?.length) ctx.state.engines = engineData.engines;
+  const engineChoices = engineData?.engines || ctx.state.engines || [];
+  const engineWorkers = engineData?.workers || null;
+  const engineOption = e => `<option value="${h(e.id)}">${h(e.label || e.id)}${e.online != null ? ` · ${h(e.status || (e.online ? `온라인 ${e.online}명` : '오프라인'))}` : ''}${e.credits ? ` · ${e.credits}크레딧` : ''}</option>`;
+  const engineOptions = (engineChoices.length ? engineChoices : [{ id: 'auto', label: '자동 (기본 체인)' }]).map(engineOption).join('');
+  const engineNote = engine => engineChoices.find(e => e.id === engine)?.description || '';
+  const workerSummary = engineWorkers
+    ? `워커 상태 · Muse ${engineWorkers.museOnline ?? 0}명 온라인 · Codex ${engineWorkers.codexOnline ?? 0}명 온라인` : '';
   let project, files, versions, selectedFile, selectedCollection = '';
   let tab = 'preview', mobile = false, disposed = false, sending = false, changing = false;
   let job = null, dialog = null, dbRequest = 0;
@@ -58,7 +67,13 @@ export default async function render(root, ctx) {
           <textarea class="grow" style="min-width:0;resize:vertical" rows="3" aria-label="만들거나 수정할 내용" placeholder="어떤 앱을 만들어 볼까요?"></textarea>
           <button class="btn btn-primary" type="submit" aria-label="보내기" title="보내기" disabled>${glyph('M22 2 2 10l8 4 4 8 8-20ZM10 14 22 2')}</button>
         </div>
-        <div class="chat-meta"><span data-credit-hint>기본 크레딧 + 토큰 초과분 (4,000토큰 초과 40,000토큰마다 +1)</span><span>엔터로 전송 · 시프트+엔터로 줄바꿈</span></div>
+        <div class="chat-meta">
+          <label class="row small" style="gap:6px;align-items:center;min-width:0">수정 엔진
+            <select name="engine" aria-label="코드수정 엔진" style="max-width:230px">${engineOptions}</select>
+          </label>
+          <span class="muted small" data-engine-hint>${h([engineNote('auto'), workerSummary].filter(Boolean).join(' · '))}</span>
+          <span data-credit-hint>기본 크레딧 + 토큰 초과분 (4,000토큰 초과 40,000토큰마다 +1)</span><span>엔터로 전송 · 시프트+엔터로 줄바꿈</span>
+        </div>
       </form>
     </aside>
     <main class="editor-main" style="min-width:0;min-height:0">
@@ -84,6 +99,13 @@ export default async function render(root, ctx) {
   const log = $('.chat-log'), form = $('.chat-input'), input = $('textarea'), submit = $('button[type="submit"]');
   const pane = $('[data-pane]'), shell = $('.preview-shell');
   const creditHint = $('[data-credit-hint]');
+  const engineBox = form.elements.engine;
+  const engineHint = $('[data-engine-hint]');
+  const refreshEngineHint = () => {
+    if (!engineHint) return;
+    engineHint.textContent = [engineNote(engineBox?.value || 'auto'), workerSummary].filter(Boolean).join(' · ');
+  };
+  engineBox?.addEventListener('change', refreshEngineHint);
   if (creditHint) creditHint.textContent = '기본 크레딧 + 토큰 초과분 (4,000토큰 초과 40,000토큰마다 +1)';
   const current = v => Number(v.versionNo) === Number(project.currentVersion);
   const completion = v => `v${v.versionNo} 생성 완료 · ${v.note || v.title || '앱을 만들었습니다.'}${time(v.createdAt) ? ' · ' + time(v.createdAt) : ''}`;
@@ -323,6 +345,8 @@ export default async function render(root, ctx) {
       if (disposed) return;
       const version = versions.find(current) || versions[0];
       message('ai', version ? completion(version) : '앱을 만들었습니다. 미리보기에서 확인해 주세요.');
+      const notes = Array.isArray(state.result?.warnings) ? state.result.warnings.filter(Boolean) : [];
+      if (notes.length) message('system', '참고: ' + notes.slice(0, 3).join(' / '));
     } catch {
       if (!disposed) message('system', '생성은 완료되었지만 새 버전을 불러오지 못했습니다. 페이지를 새로고침해 주세요.');
     } finally { sending = false; if (!disposed) sync(); }
@@ -397,7 +421,7 @@ export default async function render(root, ctx) {
     sending = true;
     sync();
     try {
-      const result = await post(`${base}/generate`, { prompt });
+      const result = await post(`${base}/generate`, { prompt, engine: form.elements.engine?.value || 'auto' });
       if (disposed) return;
       message('user', prompt);
       if (input.value.trim() === prompt) input.value = '';
