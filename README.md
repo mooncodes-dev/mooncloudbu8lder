@@ -152,7 +152,7 @@ API: `GET /api/partner/summary` · `POST /api/partner/payout` · `GET /api/publi
 
 ```
 server/app/        config·db·security·auth·billing·projects·appdb·generation·admin·site·seed
-                   pipeline.py(3단 협업) · agent_edit.py(부분수정 코딩 에이전트)
+                   pipeline.py(3단 협업) · agent_edit.py(부분수정 코딩 에이전트) · engines.py(엔진 선택기) · muse_bridge.py(Muse 워커)
 server/build.mjs   esbuild 번들러 (React/TSX → app.js/app.css)
 server/replay/     Mock 생성 결과(실제 빌드되는 학습 기록 앱)
 web/               SPA (index.html, app.css, app.js, pages/*.js)
@@ -166,7 +166,12 @@ data/              SQLite, builds/, work/  (배포 시 볼륨)
   → 2) 백엔드 `gpt-6.1-sol` → `gpt-6.3-astra` → `gpt-6-astra` → `minimax-m3.1-flash` → `gemini-3.1-pro` → `nemotron-3-ultra` → `glm-5.4` → `deepseek-v4.1-flash` → `qwen4-35b-a3b` → `z-ai/glm-5.3-flash` → `claude-fable-5-2` → `claude-sonnet-5` → `gpt-6.2-astra` → `gpt-6.2-sol` → `gpt-6-sol` → `agnes-3.0-flash` → `inkling-2-mini` → `step-5-preview` → `laguna-xs-2.1`
   → 3) 프런트 같은 계열 체인 → 4) esbuild + self-heal. 단일 제공자가 403/429/503/타임아웃으로 죽어도 다음 제공자·모델로 자동 폴백한다
   (같은 모델 이름이 여러 업스트림에 있으면 jarvisai → openminds → kakou → … 업스트림 순서대로 시도).
-  백엔드·프런트 후보 순서는 `MB_PIPELINE_BACKEND_MODELS`·`MB_PIPELINE_FRONTEND_MODELS`, 후보당 상한은 `MB_PIPELINE_BACKEND_TIMEOUT`·`MB_PIPELINE_FRONTEND_TIMEOUT`(각 기본 300초)로 바꾼다.
+  백엔드·프런트 후보 순서는 `MB_PIPELINE_BACKEND_MODELS`·`MB_PIPELINE_FRONTEND_MODELS`, 총괄 후보 순서는 `MB_PIPELINE_ARCHITECT_MODELS`,
+  후보당 상한은 `MB_PIPELINE_BACKEND_TIMEOUT`·`MB_PIPELINE_FRONTEND_TIMEOUT`(각 기본 300초)로 바꾼다.
+  sub2api-lite(`MB_SUB2API_MODELS`) 모델은 체인 맨 끝 `muse-spark` 바로 앞에 폴백 후보로 붙는다.
+- **sub2api-lite 통합 게이트웨이**: `MB_SUB2API_URL`(예: `https://sub2api-lite.onrender.com/v1/chat/completions`)·`MB_SUB2API_KEY`·`MB_SUB2API_MODELS`·`MB_SUB2API_MODE`(chat)·`MB_SUB2API_REASONING` 을 넣으면 추가 업스트림(5~20) 뒤·내장 Muse 브리지 앞에 붙는다.
+  같은 모델 이름(`gpt-6.2-astra`·`agnes-3.0-flash`·`poolside/laguna-xs-2.1`)은 기존 공익 키를 먼저 쓰고 sub2api-lite 가 폴백이며, `gemini-helium-auto`·`nvidia/nemotron-3-*`(BlockRun) 같은 전용 모델과 `muse-spark` 는 이 게이트웨이가 먼저 서빙한다.
+  `MB_SUB2API_MODELS` 에 올린 모델은 모델 선택기·3단 협업 체인 끝(MUSE_MODEL 앞) 후보·공익 부분수정 에이전트 폴백에 자동으로 들어간다.
 - **추가 업스트림**: 5번 이후는 `MB_UPSTREAM5_URL`·`_KEY`·`_MODELS`(`_MODE`=chat|responses, `_REASONING`, `_HEADERS` JSON) 또는
   `MB_UPSTREAMS_JSON`(JSON 배열)으로 임의 개수를 붙인다. 키는 환경변수로만 넣는다(코드·리포지토리 금지).
 - **부분수정(기존 프로젝트 후속 수정)**: `agent_edit.py` 의 도구 호출 코딩 에이전트가 맡는다.
@@ -180,7 +185,7 @@ data/              SQLite, builds/, work/  (배포 시 볼륨)
 ## 운영 메모
 
 - **시크릿**: `MB_GATEWAY_KEY`, Stripe/Toss 키는 서버 환경변수에만 두고 클라이언트로 보내지 않는다.
-- **부분수정 에이전트 키**: `XINGCHI_API_KEY`(성치)·`JARVIS_API_KEY`(폴백)·`MB_UPSTREAM5..8_KEY`(kakou·jmjmc 등)도 같은 원칙이다 — 리포지토리·이미지에 넣지 않는다.
+- **부분수정 에이전트 키**: `XINGCHI_API_KEY`(성치)·`JARVIS_API_KEY`(폴백)·`MB_UPSTREAM5..8_KEY`(kakou·jmjmc 등)·`MB_SUB2API_KEY`(sub2api-lite)도 같은 원칙이다 — 리포지토리·이미지에 넣지 않는다.
 - **프록시 신뢰**: `MB_FORWARDED_ALLOW_IPS`(기본 127.0.0.1). 레이트리밋은 `X-Forwarded-For` 첫 IP를 쓴다.
 - **백업**: `data/moon-builder-cloud.sqlite`(WAL)와 `data/builds/`를 함께 백업한다.
 - **확장**: 생성 job 큐가 프로세스 메모리에 있으므로 수평 확장 시 Redis 큐로 바꿔야 한다. 현재는 단일 워커 전제.

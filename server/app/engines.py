@@ -28,6 +28,11 @@ def _registered(model: str) -> bool:
     return any(model in up.models for up in settings.upstreams())
 
 
+def _gateway_serves(model: str) -> bool:
+    """내장 Muse 브리지가 아닌 업스트림(예: sub2api-lite)도 이 모델을 서빙하는지."""
+    return any(model in up.models and getattr(up, "mode", "") != "muse" for up in settings.upstreams())
+
+
 def _model_for_create(model: str) -> str:
     if model == PUBLIC_CREATE_MODEL and _registered(PUBLIC_CREATE_MODEL):
         return PUBLIC_CREATE_MODEL
@@ -55,12 +60,18 @@ def list_engines(user: dict | None = None) -> list[dict]:
         })
     if _registered(MUSE_MODEL):
         online = muse_bridge.online_count(MUSE_MODEL)
+        if online:
+            status = f"온라인 {online}명"
+        elif _gateway_serves(MUSE_MODEL):
+            status = "게이트웨이 경유 · 수정은 자동 폴백"
+        else:
+            status = "오프라인 · 자동 폴백"
         engines.append({
             "id": ENGINE_MUSE, "label": "Muse Spark (뮤즈 워커)",
             "description": "Muse 계정 워커로 생성·코드수정. 이상한 응답은 검증에서 걸러 자동 폴백합니다.",
             "model": MUSE_MODEL, "credits": credit_base(MUSE_MODEL),
             "available": True, "online": online,
-            "status": (f"온라인 {online}명" if online else "오프라인 · 자동 폴백"),
+            "status": status,
         })
     public_model = _model_for_create(PUBLIC_CREATE_MODEL) if _registered(PUBLIC_CREATE_MODEL) else default_model
     engines.append({

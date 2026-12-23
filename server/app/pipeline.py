@@ -24,7 +24,7 @@ import re
 from typing import Any
 
 from . import muse_guard, tools
-from .config import MUSE_MODEL, settings
+from .config import CODEX_MODEL, MUSE_MODEL, settings
 from .generation import (
     GenerationError,
     call_model,
@@ -78,13 +78,37 @@ def backend_timeout() -> float:
 def backend_models() -> tuple[str, ...]:
     """백엔드 모델 체인 — 환경변수 설정이 있으면 그 순서를 우선한다."""
     configured = tuple(getattr(settings, "pipeline_backend_models", ()) or ())
-    return configured or BACKEND_MODELS
+    return _with_sub2api(configured or BACKEND_MODELS)
 
 
 def frontend_models() -> tuple[str, ...]:
     """프런트엔드 모델 체인 — 환경변수 설정이 있으면 그 순서를 우선한다."""
     configured = tuple(getattr(settings, "pipeline_frontend_models", ()) or ())
-    return configured or FRONTEND_MODELS
+    return _with_sub2api(configured or FRONTEND_MODELS)
+
+
+def architect_models() -> tuple[str, ...]:
+    """총괄 모델 체인 — MB_PIPELINE_ARCHITECT_MODELS 로 덮어쓸 수 있다."""
+    configured = tuple(getattr(settings, "pipeline_architect_models", ()) or ())
+    return _with_sub2api(configured or ARCHITECT_MODELS)
+
+
+def _with_sub2api(chain: tuple[str, ...]) -> tuple[str, ...]:
+    """sub2api-lite 전용 모델을 체인의 끝(MUSE_MODEL 바로 앞)에 후보로 덧붙인다.
+
+    기존 공익 업스트림 키가 살아 있으면 체인 앞쪽 모델이 먼저 처리하고, sub2api-lite 의
+    gemini-helium-auto·BlockRun 모델은 앞 후보가 모두 실패했을 때만 쓰인다(기존 순서 유지).
+    """
+    base = tuple(chain)
+    extras = tuple(
+        name for name in (getattr(settings, "sub2api_models", ()) or ())
+        if name not in base and name not in (MUSE_MODEL, CODEX_MODEL)
+    )
+    if not extras:
+        return base
+    if base and base[-1] == MUSE_MODEL:
+        return base[:-1] + extras + (MUSE_MODEL,)
+    return base + extras
 
 
 def _available() -> set[str]:
@@ -217,7 +241,8 @@ async def run_pipeline(job: dict, project: dict, prompt_text: str, base_files: l
     steps: list[dict] = []
 
     set_stage("thinking", "총괄 설계 중")
-    arch_chain = [m for m in ARCHITECT_MODELS if m in _available()] or [pick(ARCHITECT_MODELS)]
+    arch_candidates = architect_models()
+    arch_chain = [m for m in arch_candidates if m in _available()] or [pick(arch_candidates)]
     architect = arch_chain[0]
     spec: dict = {}
     arch_usage: dict = {}

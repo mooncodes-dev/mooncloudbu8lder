@@ -166,6 +166,15 @@ MODEL_BASE_CREDITS = {
     "thinkingmachines/inkling-2-mini": 1,
     "stepfun-ai/step-5-preview": 2,
     "poolside/laguna-xs-2.1": 1,
+    # sub2api-lite 통합 게이트웨이 경유 모델(12-23) — Gemini 워커·BlockRun 무료 풀·MiniMax 등.
+    "gemini-helium-auto": 2,
+    "nvidia/nemotron-3-ultra-550b": 3,
+    "nvidia/nemotron-3-super-120b": 2,
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": 1,
+    "nvidia/nemotron-3.5-lightning": 1,
+    "nvidia/nemotron-3.5-bolt": 1,
+    "nvidia/minimax-m3.1-flash": 1,
+    "stepfun/step-5-preview": 2,
 }
 CREDIT_DEFAULT_BASE = 2          # 목록에 없는 모델
 CREDIT_TOKEN_FREE = 4_000        # 이 토큰까지는 기본 요금에 포함
@@ -243,6 +252,14 @@ MODEL_LABELS = {
     "thinkingmachines/inkling-2-mini": "Inkling 2 Mini",
     "stepfun-ai/step-5-preview": "Step 5 Preview",
     "poolside/laguna-xs-2.1": "Laguna XS 2.1",
+    "gemini-helium-auto": "Gemini Helium Auto",
+    "nvidia/nemotron-3-ultra-550b": "Nemotron 3 Ultra 550B",
+    "nvidia/nemotron-3-super-120b": "Nemotron 3 Super 120B",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": "Nemotron 3 Nano Omni",
+    "nvidia/nemotron-3.5-lightning": "Nemotron 3.5 Lightning",
+    "nvidia/nemotron-3.5-bolt": "Nemotron 3.5 Bolt",
+    "nvidia/minimax-m3.1-flash": "MiniMax M3.1 Flash (NIM)",
+    "stepfun/step-5-preview": "Step 5 Preview (sub2api)",
 }
 # 파트너(추천) 프로그램 — 1단계 직접 추천만 인정한다.
 PARTNER_RATE_DEFAULT = 25
@@ -316,9 +333,19 @@ class Settings:
     # 다섯 번째 이후 업스트림 — MB_UPSTREAM5_URL/KEY/MODELS(/MODE/REASONING/HEADERS) 또는
     # MB_UPSTREAMS_JSON(JSON 배열)로 임의 개수를 붙인다. 비밀값은 환경변수로만 들어온다.
     extra_upstreams: tuple[Upstream, ...] = ()
+    # sub2api-lite 통합 게이트웨이(선택) — MB_SUB2API_URL/KEY/MODELS(/MODE/REASONING).
+    # 추가 업스트림(5~20) 뒤, 내장 Muse 브리지 앞에 붙는다. 같은 모델 이름은 기존 공익 키를
+    # 먼저 쓰고 sub2api-lite 가 폴백이 되며, gemini-helium-auto 같은 전용 모델과 muse-spark 는
+    # 이 게이트웨이가 먼저 서빙한다. 비밀값은 환경변수로만 들어온다.
+    sub2api_url: str = ""
+    sub2api_key: str = ""
+    sub2api_models: tuple[str, ...] = ()
+    sub2api_mode: str = "chat"
+    sub2api_reasoning: str = ""
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     pipeline_step_timeout: float = 240.0   # 3단 협업 단계별 상한(느린 모델은 빨리 폴백)
+    pipeline_architect_models: tuple[str, ...] = () # 3단 협업 총괄 모델 순서(비우면 코드 기본값)
     pipeline_backend_models: tuple[str, ...] = ()   # 3단 협업 백엔드 모델 순서(비우면 코드 기본값)
     pipeline_backend_timeout: float = 0.0           # 백엔드 후보 1개당 상한(0이면 코드 기본값)
     pipeline_frontend_models: tuple[str, ...] = ()  # 3단 협업 프런트 모델 순서(비우면 코드 기본값)
@@ -408,10 +435,17 @@ class Settings:
             upstream4_mode=_env("MB_UPSTREAM4_MODE", "").lower(),
             upstream4_reasoning=_env("MB_UPSTREAM4_REASONING", "low"),
             extra_upstreams=_extra_upstreams(),
+            sub2api_url=_env("MB_SUB2API_URL"),
+            sub2api_key=_env("MB_SUB2API_KEY"),
+            sub2api_models=tuple(x.strip() for x in _env("MB_SUB2API_MODELS").split(",") if x.strip()),
+            sub2api_mode=_env("MB_SUB2API_MODE", "chat").lower(),
+            sub2api_reasoning=_env("MB_SUB2API_REASONING", ""),
             model=_env("MB_MODEL", "gpt-6.3-astra"),
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
             pipeline_step_timeout=float(_env("MB_PIPELINE_STEP_TIMEOUT", "240") or 240),
+            pipeline_architect_models=tuple(x.strip() for x in _env("MB_PIPELINE_ARCHITECT_MODELS").split(",")
+                                            if x.strip()),
             pipeline_backend_models=tuple(x.strip() for x in _env("MB_PIPELINE_BACKEND_MODELS").split(",")
                                           if x.strip()),
             pipeline_backend_timeout=float(_env("MB_PIPELINE_BACKEND_TIMEOUT", "0") or 0),
@@ -492,7 +526,7 @@ class Settings:
 
     def upstreams(self) -> list["Upstream"]:
         """호출 순서대로 업스트림 목록 — 1번(xinjianya chat) → 3번(NVIDIA) → 2번(jarvis)
-        → 4번(openminds) → 5번 이후 추가 업스트림(extra_upstreams).
+        → 4번(openminds) → 5번 이후 추가 업스트림(extra_upstreams) → sub2api-lite 게이트웨이.
 
         비밀값은 환경변수(Render)에서만 읽는다. 코드에 하드코딩하지 않는다.
         """
@@ -531,6 +565,13 @@ class Settings:
                 continue
             seen.add(ident)
             out.append(extra)
+        if self.sub2api_url and self.sub2api_key and self.sub2api_models:
+            # sub2api-lite 통합 게이트웨이 — 기존 공익 업스트림이 모두 실패했을 때의 폴백이자,
+            # 이 게이트웨이에만 있는 모델(gemini-helium-auto·BlockRun 등)과 muse-spark 의 첫 후보.
+            mode = self.sub2api_mode if self.sub2api_mode in ("chat", "responses") else (
+                "chat" if is_chat_url(self.sub2api_url) else "responses")
+            out.append(Upstream(url=self.sub2api_url, key=self.sub2api_key, mode=mode,
+                                models=tuple(self.sub2api_models), reasoning=self.sub2api_reasoning))
         if self.muse_bridge_token:
             # 내장 muse-spark 워커 브리지 — 다른 업스트림이 모두 실패했을 때의 마지막 후보.
             # (온라인 워커가 0명이면 call_model 이 0초 만에 건너뛴다.)
