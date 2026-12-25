@@ -791,8 +791,11 @@ async def _post_responses(upstream, model: str, prompt_text: str, tool_defs: lis
     body = _responses_body(model, prompt_text, tool_defs, items, reasoning=effort, instructions=instructions)
     body["stream"] = True
     url = llm_chat.responses_endpoint(upstream.url)
-    headers = {"Authorization": f"Bearer {upstream.key}", "Content-Type": "application/json",
+    headers = {"Content-Type": "application/json",
                "Accept": "text/event-stream", **{k: v for k, v in (upstream.headers or ())}}
+    if upstream.key:
+        # 키리스 업스트림(ow.moonnote.top 등)은 Authorization 헤더를 보내지 않는다.
+        headers["Authorization"] = f"Bearer {upstream.key}"
     parts: list[str] = []
     calls: dict[str, dict] = {}
     final: dict = {}

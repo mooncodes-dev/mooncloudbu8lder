@@ -78,30 +78,43 @@ def backend_timeout() -> float:
 def backend_models() -> tuple[str, ...]:
     """백엔드 모델 체인 — 환경변수 설정이 있으면 그 순서를 우선한다."""
     configured = tuple(getattr(settings, "pipeline_backend_models", ()) or ())
-    return _with_sub2api(configured or BACKEND_MODELS)
+    return _with_gateway_extras(configured or BACKEND_MODELS)
 
 
 def frontend_models() -> tuple[str, ...]:
     """프런트엔드 모델 체인 — 환경변수 설정이 있으면 그 순서를 우선한다."""
     configured = tuple(getattr(settings, "pipeline_frontend_models", ()) or ())
-    return _with_sub2api(configured or FRONTEND_MODELS)
+    return _with_gateway_extras(configured or FRONTEND_MODELS)
 
 
 def architect_models() -> tuple[str, ...]:
     """총괄 모델 체인 — MB_PIPELINE_ARCHITECT_MODELS 로 덮어쓸 수 있다."""
     configured = tuple(getattr(settings, "pipeline_architect_models", ()) or ())
-    return _with_sub2api(configured or ARCHITECT_MODELS)
+    return _with_gateway_extras(configured or ARCHITECT_MODELS)
 
 
-def _with_sub2api(chain: tuple[str, ...]) -> tuple[str, ...]:
-    """sub2api-lite 전용 모델을 체인의 끝(MUSE_MODEL 바로 앞)에 후보로 덧붙인다.
+def _gateway_extra_models() -> tuple[str, ...]:
+    """게이트웨이 전용 모델(sub2api-lite → ow.moonnote.top) — 순서 유지·중복 제거."""
+    out: list[str] = []
+    ow_models = tuple(getattr(settings, "ow_models", ()) or ())
+    if getattr(settings, "ow_url", "") and not ow_models:
+        ow_models = ("gemini-auto",)
+    for name in (*(getattr(settings, "sub2api_models", ()) or ()), *ow_models):
+        if name and name not in out:
+            out.append(name)
+    return tuple(out)
+
+
+def _with_gateway_extras(chain: tuple[str, ...]) -> tuple[str, ...]:
+    """게이트웨이 전용 모델을 체인의 끝(MUSE_MODEL 바로 앞)에 후보로 덧붙인다.
 
     기존 공익 업스트림 키가 살아 있으면 체인 앞쪽 모델이 먼저 처리하고, sub2api-lite 의
-    gemini-helium-auto·BlockRun 모델은 앞 후보가 모두 실패했을 때만 쓰인다(기존 순서 유지).
+    gemini-helium-auto·BlockRun 모델과 ow.moonnote.top 의 gemini-auto 는 앞 후보가 모두
+    실패했을 때만 쓰인다(기존 순서 유지).
     """
     base = tuple(chain)
     extras = tuple(
-        name for name in (getattr(settings, "sub2api_models", ()) or ())
+        name for name in _gateway_extra_models()
         if name not in base and name not in (MUSE_MODEL, CODEX_MODEL)
     )
     if not extras:

@@ -235,9 +235,13 @@ def chat_to_responses(payload: dict) -> dict:
 # ── 호출 ────────────────────────────────────────────────────────────────
 
 async def post_chat(url: str, body: dict, *, api_key: str, timeout: float) -> tuple[int, str]:
-    """`curl_cffi`(Chrome impersonation)로 POST 한다. 실패하면 예외를 그대로 올린다."""
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
-               "Accept": "application/json"}
+    """`curl_cffi`(Chrome impersonation)로 POST 한다. 실패하면 예외를 그대로 올린다.
+
+    api_key 가 비면 Authorization 헤더를 아예 보내지 않는다(ow.moonnote.top 같은 키리스 게이트웨이).
+    """
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     if CurlAsyncSession is None:
         import httpx
 

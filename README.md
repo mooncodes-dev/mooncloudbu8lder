@@ -168,7 +168,8 @@ data/              SQLite, builds/, work/  (배포 시 볼륨)
   (같은 모델 이름이 여러 업스트림에 있으면 jarvisai → openminds → kakou → … 업스트림 순서대로 시도).
   백엔드·프런트 후보 순서는 `MB_PIPELINE_BACKEND_MODELS`·`MB_PIPELINE_FRONTEND_MODELS`, 총괄 후보 순서는 `MB_PIPELINE_ARCHITECT_MODELS`,
   후보당 상한은 `MB_PIPELINE_BACKEND_TIMEOUT`·`MB_PIPELINE_FRONTEND_TIMEOUT`(각 기본 300초)로 바꾼다.
-  sub2api-lite(`MB_SUB2API_MODELS`) 모델은 체인 맨 끝 `muse-spark` 바로 앞에 폴백 후보로 붙는다.
+  sub2api-lite(`MB_SUB2API_MODELS`) 모델과 ow.moonnote.top(`MB_OW_MODELS`, 기본 `gemini-auto`) 모델은 체인 맨 끝 `muse-spark` 바로 앞에 폴백 후보로 붙는다.
+- **ow.moonnote.top 키리스 Gemini 게이트웨이**: `MB_OW_URL`(예: `https://ow.moonnote.top/v1`)·`MB_OW_MODELS`(기본 `gemini-auto`)·`MB_OW_MODE`(chat)·`MB_OW_REASONING`·`MB_OW_KEY`(선택, 비우면 키리스 — Authorization 헤더 생략) 을 넣으면 sub2api-lite 뒤·내장 Muse 브리지 앞에 붙는다.
 - **sub2api-lite 통합 게이트웨이**: `MB_SUB2API_URL`(예: `https://sub2api-lite.onrender.com/v1/chat/completions`)·`MB_SUB2API_KEY`·`MB_SUB2API_MODELS`·`MB_SUB2API_MODE`(chat)·`MB_SUB2API_REASONING` 을 넣으면 추가 업스트림(5~20) 뒤·내장 Muse 브리지 앞에 붙는다.
   같은 모델 이름(`gpt-6.2-astra`·`agnes-3.0-flash`·`poolside/laguna-xs-2.1`)은 기존 공익 키를 먼저 쓰고 sub2api-lite 가 폴백이며, `gemini-helium-auto`·`nvidia/nemotron-3-*`(BlockRun) 같은 전용 모델과 `muse-spark` 는 이 게이트웨이가 먼저 서빙한다.
   `MB_SUB2API_MODELS` 에 올린 모델은 모델 선택기·3단 협업 체인 끝(MUSE_MODEL 앞) 후보·공익 부분수정 에이전트 폴백에 자동으로 들어간다.

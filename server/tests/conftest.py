@@ -23,10 +23,11 @@ os.environ.update({
     "MB_LOG_LEVEL": "error",
     "MB_GENERATION_TIMEOUT": "60",
 })
-# 개발 셸·배포 환경변수가 테스트로 새어 들어오지 않게 한다(브리지 토큰·sub2api 설정이 있으면 업스트림 목록이 달라짐).
+# 개발 셸·배포 환경변수가 테스트로 새어 들어오지 않게 한다(브리지 토큰·게이트웨이 설정이 있으면 업스트림 목록이 달라짐).
 for _leaked in ("MB_MUSE_BRIDGE_TOKEN", "MB_MUSE_BRIDGE_TIMEOUT", "MB_MUSE_BRIDGE_ONLINE_WINDOW",
                 "MB_SUB2API_URL", "MB_SUB2API_KEY", "MB_SUB2API_MODELS", "MB_SUB2API_MODE",
-                "MB_SUB2API_REASONING", "MB_PIPELINE_ARCHITECT_MODELS"):
+                "MB_SUB2API_REASONING", "MB_OW_URL", "MB_OW_KEY", "MB_OW_MODELS", "MB_OW_MODE",
+                "MB_OW_REASONING", "MB_PIPELINE_ARCHITECT_MODELS"):
     os.environ.pop(_leaked, None)
 
 import pytest  # noqa: E402

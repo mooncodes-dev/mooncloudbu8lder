@@ -175,6 +175,8 @@ MODEL_BASE_CREDITS = {
     "nvidia/nemotron-3.5-bolt": 1,
     "nvidia/minimax-m3.1-flash": 1,
     "stepfun/step-5-preview": 2,
+    # ow.moonnote.top 키리스 Gemini 워커(12-25) — 모델 자동 선택.
+    "gemini-auto": 2,
 }
 CREDIT_DEFAULT_BASE = 2          # 목록에 없는 모델
 CREDIT_TOKEN_FREE = 4_000        # 이 토큰까지는 기본 요금에 포함
@@ -260,6 +262,7 @@ MODEL_LABELS = {
     "nvidia/nemotron-3.5-bolt": "Nemotron 3.5 Bolt",
     "nvidia/minimax-m3.1-flash": "MiniMax M3.1 Flash (NIM)",
     "stepfun/step-5-preview": "Step 5 Preview (sub2api)",
+    "gemini-auto": "Gemini Auto",
 }
 # 파트너(추천) 프로그램 — 1단계 직접 추천만 인정한다.
 PARTNER_RATE_DEFAULT = 25
@@ -342,6 +345,14 @@ class Settings:
     sub2api_models: tuple[str, ...] = ()
     sub2api_mode: str = "chat"
     sub2api_reasoning: str = ""
+    # ow.moonnote.top 키리스 Gemini 게이트웨이(선택) — MB_OW_URL/MODELS(/KEY/MODE/REASONING).
+    # 키가 없어도 등록된다(Authorization 헤더를 보내지 않는다). sub2api-lite 뒤, 내장 Muse
+    # 브리지 앞에 붙는다. MB_OW_MODELS 가 비면 gemini-auto 하나로 본다.
+    ow_url: str = ""
+    ow_key: str = ""
+    ow_models: tuple[str, ...] = ()
+    ow_mode: str = "chat"
+    ow_reasoning: str = ""
     reasoning_effort: str = "max"
     generation_timeout: float = 600.0
     pipeline_step_timeout: float = 240.0   # 3단 협업 단계별 상한(느린 모델은 빨리 폴백)
@@ -440,6 +451,11 @@ class Settings:
             sub2api_models=tuple(x.strip() for x in _env("MB_SUB2API_MODELS").split(",") if x.strip()),
             sub2api_mode=_env("MB_SUB2API_MODE", "chat").lower(),
             sub2api_reasoning=_env("MB_SUB2API_REASONING", ""),
+            ow_url=_env("MB_OW_URL"),
+            ow_key=_env("MB_OW_KEY"),
+            ow_models=tuple(x.strip() for x in _env("MB_OW_MODELS").split(",") if x.strip()),
+            ow_mode=_env("MB_OW_MODE", "chat").lower(),
+            ow_reasoning=_env("MB_OW_REASONING", ""),
             model=_env("MB_MODEL", "gpt-6.3-astra"),
             reasoning_effort=_env("MB_REASONING_EFFORT", "max"),
             generation_timeout=float(_env("MB_GENERATION_TIMEOUT", "600") or 600),
@@ -526,7 +542,8 @@ class Settings:
 
     def upstreams(self) -> list["Upstream"]:
         """호출 순서대로 업스트림 목록 — 1번(xinjianya chat) → 3번(NVIDIA) → 2번(jarvis)
-        → 4번(openminds) → 5번 이후 추가 업스트림(extra_upstreams) → sub2api-lite 게이트웨이.
+        → 4번(openminds) → 5번 이후 추가 업스트림(extra_upstreams) → sub2api-lite 게이트웨이
+        → ow.moonnote.top 키리스 게이트웨이.
 
         비밀값은 환경변수(Render)에서만 읽는다. 코드에 하드코딩하지 않는다.
         """
@@ -572,6 +589,13 @@ class Settings:
                 "chat" if is_chat_url(self.sub2api_url) else "responses")
             out.append(Upstream(url=self.sub2api_url, key=self.sub2api_key, mode=mode,
                                 models=tuple(self.sub2api_models), reasoning=self.sub2api_reasoning))
+        if self.ow_url:
+            # ow.moonnote.top 키리스 Gemini 게이트웨이 — 키 없이도 등록한다(Authorization 헤더 생략).
+            ow_models = tuple(self.ow_models) or ("gemini-auto",)
+            mode = self.ow_mode if self.ow_mode in ("chat", "responses") else (
+                "chat" if is_chat_url(self.ow_url) else "responses")
+            out.append(Upstream(url=self.ow_url, key=self.ow_key, mode=mode,
+                                models=ow_models, reasoning=self.ow_reasoning))
         if self.muse_bridge_token:
             # 내장 muse-spark 워커 브리지 — 다른 업스트림이 모두 실패했을 때의 마지막 후보.
             # (온라인 워커가 0명이면 call_model 이 0초 만에 건너뛴다.)
