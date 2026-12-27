@@ -24,13 +24,14 @@ import time
 from . import generation, muse_bridge, muse_guard, tools
 from .config import CODEX_MODEL, MUSE_MODEL, settings
 from .generation import GenerationError, parse_output
+from .prompt import REASONING_OVERRIDE
 
 # muse 워커에 넣는 프로젝트 파일 내용 상한(문자). 초과하면 요청 관련 파일 우선으로 자른다.
 MAX_PROMPT_FILE_CHARS = 24_000
 MAX_NEW_FILES = 6
 DELETE_WORDS = ("삭제", "지워", "지우", "없애", "빼줘", "빼 줘", "제거", "delete", "remove")
 
-MUSE_EDIT_SYSTEM = """당신은 Moon Builder Cloud의 부분수정 코딩 엔지니어입니다.
+MUSE_EDIT_SYSTEM = REASONING_OVERRIDE + """당신은 Moon Builder Cloud의 부분수정 코딩 엔지니어입니다.
 이미 동작하는 React 18 + TypeScript(.tsx) + 일반 CSS(esbuild) 프로젝트를 사용자의 요청대로 '정확히 그 부분만' 고칩니다.
 
 ## 출력 형식 (매우 엄격)

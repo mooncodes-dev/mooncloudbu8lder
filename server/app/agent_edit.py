@@ -25,8 +25,9 @@ from typing import Any
 from . import generation
 from .config import CODEX_MODEL, Upstream, settings
 from .generation import GenerationError, function_calls, text_of
+from .prompt import REASONING_OVERRIDE
 
-AGENT_INSTRUCTIONS = """당신은 Moon Builder Cloud의 '부분수정 코딩 에이전트'입니다.
+AGENT_INSTRUCTIONS = REASONING_OVERRIDE + """당신은 Moon Builder Cloud의 '부분수정 코딩 에이전트'입니다.
 이미 동작 중인 React 프로젝트를 사용자의 요청대로 **정확히 그 부분만** 고칩니다.
 
 ## 방식
