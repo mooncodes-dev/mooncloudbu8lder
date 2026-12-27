@@ -22,7 +22,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import billing, db, deps, http, llm_chat, muse_bridge, muse_guard, tools
-from .config import CODEX_MODEL, MUSE_MODEL, MULTI_AGENT, ROOT, credit_base, credit_estimate, settings
+from .config import CODEX_MODEL, FAST_ROUTE, MUSE_MODEL, MULTI_AGENT, ROOT, credit_base, credit_estimate, settings
 from .engines import ENGINE_PUBLIC
 from .prompt import SYSTEM, build_prompt
 from ..replay import sample_app
@@ -364,6 +364,10 @@ def settle_tokens(job: dict, meta: dict, files: list[dict], prompt_text: str) ->
         from . import pipeline
 
         pipe_note = pipeline.summary_note(meta)
+    if (job.get("model") or "").strip() == FAST_ROUTE and meta.get("routing"):
+        from . import fast_route
+
+        pipe_note = fast_route.summary_note(meta)
     agent = meta.get("agent") or {}
     if agent:
         tools = [t for t in (agent.get("tools") or []) if isinstance(t, dict)]
@@ -433,6 +437,7 @@ async def run_job(job_id: str) -> None:
                                    mode="create" if job["kind"] == "create" else "edit",
                                    project_name=project["name"])
         files, meta, used_tools, warnings = await produce(job, project, prompt_text, base_files, set_stage)
+        fast_route_job = (job.get("model") or "").strip() == FAST_ROUTE
         if not files:
             finish_error("invalid_output", "모델이 완성된 코드를 내지 못했습니다.",
                          "다시 시도해 주세요. 계속되면 요청을 조금 줄여 보세요.")
@@ -459,7 +464,24 @@ async def run_job(job_id: str) -> None:
                     files, ok, info = patched, True, info2
                     print(f"[generate] swapped-union 자동 수정 {changed}개 파일로 빌드 성공", flush=True)
         repairs = 0
-        while not ok and repairs < 2:
+        if fast_route_job and not ok:
+            # 빠른 라우팅은 일반 수리 모델(gpt-6.3-astra 등)을 거치지 않고 바로 muse-spark 로 승급한다.
+            from . import fast_route
+
+            error_lines = [_error_line(e) for e in (info.get("errors") or [])[:8]]
+            set_stage("fixing", "muse-spark로 빌드 오류를 수정·재검증하는 중")
+            promoted = await fast_route.promote_with_muse_spark(
+                job, project, files, error_lines, set_stage, user_prompt=job_prompt(job_id))
+            files, ok, info = promoted["files"], promoted["ok"], promoted["info"]
+            route_meta = promoted.get("routing")
+            if route_meta:
+                meta = {**(meta or {}), "routing": route_meta}
+                repairs = int((route_meta.get("muse") or {}).get("attempts") or 0)
+            if ok:
+                title = title_from_files(files, title)
+                set_stage("compiling", "muse-spark 수정 결과를 다시 빌드하는 중")
+                ok, info = await compile_files(project["id"], files, title, project["public_key"])
+        while not ok and repairs < 2 and not fast_route_job:
             repairs += 1
             set_stage("fixing", "빌드 오류를 고치는 중")
             error_lines = [_error_line(e) for e in (info.get("errors") or [])[:8]]
@@ -471,7 +493,7 @@ async def run_job(job_id: str) -> None:
             ok, info = await compile_files(project["id"], files, title, project["public_key"])
 
         fallback_note = ""
-        if not ok:
+        if not ok and not fast_route_job:
             # 생성 모델이 코드를 자꾸 깨뜨리면 다른 모델로 한 번 더 만든다(무료 중계 모델 대비).
             alt = next_model(job)
             if alt and settings.provider != "mock":
@@ -522,6 +544,7 @@ async def run_job(job_id: str) -> None:
                 "versionNo": number, "ms": int((time.time() - started) * 1000), "repairs": repairs,
                 "warnings": warnings, "tools": used_tools, "provider": settings.provider,
                 **({"agent": meta.get("agent")} if meta.get("agent") else {}),
+                **({"routing": meta.get("routing")} if meta.get("routing") else {}),
                 "usage": _slim_usage(meta.get("usage") or {}), "credits": settlement,
                 **({"fallback": fallback_note} if fallback_note else {}),
             }, ensure_ascii=False)[:12000],
@@ -626,6 +649,10 @@ async def produce(job: dict, project: dict, prompt_text: str, base_files: list[d
             if isinstance(meta, dict):
                 meta = {**meta, "muse_fallback": {"to": MUSE_MODEL, "from_code": agent_exc.code}}
             return files, meta, used, warnings
+    if settings.provider != "mock" and chosen == FAST_ROUTE:
+        from . import fast_route  # 순환 import 방지
+
+        return await fast_route.run_fast_route(job, project, prompt_text, base_files, set_stage)
     if settings.provider != "mock" and chosen == MULTI_AGENT:
         from . import pipeline  # 순환 import 방지
 
@@ -649,6 +676,10 @@ def next_model(job: dict) -> str:
             if name not in chain:
                 chain.append(name)
     current = (job.get("model") or "").strip() or settings.default()
+    if current == FAST_ROUTE:
+        # 빠른 라우팅은 자체 체인(제미나이 1차 → 결정론적 검증 → muse-spark 직행)만 쓴다.
+        # 일반 모델 체인(gpt-6.3-astra 등)으로 절대 넘어가지 않는다.
+        return ""
     if current in chain:
         index = chain.index(current)
         if index + 1 < len(chain):
@@ -666,7 +697,7 @@ def model_allowed(name: str, user: dict | None = None) -> bool:
     개인 전용 모델(codex-k12)은 `MB_CODEX_OWNER_EMAILS` 에 있는 계정만 고를 수 있다.
     """
     name = (name or "").strip()
-    if name == MULTI_AGENT:
+    if name in (MULTI_AGENT, FAST_ROUTE):
         return settings.provider != "mock"
     if name == CODEX_MODEL and not settings.is_codex_owner((user or {}).get("email")):
         return False
@@ -691,20 +722,25 @@ def _run_validator(validate, out: dict) -> tuple[bool, str]:
 async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
                      items: list[dict] | None = None, model: str | None = None,
                      models: list[str] | None = None, timeout: float | None = None,
-                     validate=None, instructions: str | None = None) -> dict:
+                     validate=None, instructions: str | None = None,
+                     attempts: list[tuple] | None = None) -> dict:
     """설정된 업스트림을 차례로 시도한다 — 1번(xinjianya chat) → 2번(jarvis responses).
 
     `model` 을 지정하면 그 모델을 먼저 시도하고, 실패하면 기본 체인으로 넘어간다.
     성공한 응답은 언제나 Responses API 모양(output_text/output[])으로 돌려준다.
     `validate` 를 주면 응답이 구조 검증을 통과할 때만 채택한다 — muse-spark 같은 웹 모델이
     잡담·깨진 코드 같은 "이상한 말"을 내면 실패 처리하고 다음 후보 업스트림으로 넘어간다.
+    `attempts` 를 직접 주면((Upstream, 모델) 목록) 그 순서만 시도한다 — 빠른 라우팅의
+    sub2api-lite/lite-2 라운드로빈 풀링에 쓴다.
     """
-    if models:
-        # 단계별 모델 목록이 주어지면 그 순서만 쓴다(3단 협업의 역할별 폴백).
-        pairs = [(up, name) for up in settings.upstreams() for name in up.models]
-        attempts = [(up, name) for name in models for up, known in pairs if known == name]
-    else:
-        attempts = settings.ordered_models((model or "").strip() or settings.default())
+    if attempts is None:
+        if models:
+            # 단계별 모델 목록이 주어지면 그 순서만 쓴다(3단 협업의 역할별 폴백).
+            pairs = [(up, name) for up in settings.upstreams() for name in up.models]
+            attempts = [(up, name) for name in models for up, known in pairs if known == name]
+        else:
+            attempts = settings.ordered_models((model or "").strip() or settings.default())
+    attempts = list(attempts or [])
     if not attempts:
         raise GenerationError("config", "생성 모델 키가 서버에 설정되지 않았습니다.", 500)
     last_error: GenerationError | None = None
@@ -738,6 +774,7 @@ async def call_model(prompt_text: str, tool_defs: list[dict] | None = None,
             if ok:
                 if isinstance(out, dict):
                     out["_model"] = model
+                    out["_upstream"] = getattr(upstream, "url", "")
                 return out
             # 구조 검증 실패 — 이상한 응답은 채택하지 않고 다음 업스트림으로 폴백한다.
             print(f"[generate] {upstream.mode} {model} 응답 검증 실패({reason or '구조 오류'}) → 다음 후보", flush=True)

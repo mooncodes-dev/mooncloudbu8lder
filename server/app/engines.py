@@ -45,7 +45,7 @@ def list_engines(user: dict | None = None) -> list[dict]:
     default_model = settings.default()
     engines: list[dict] = [{
         "id": ENGINE_AUTO, "label": "자동 (기본 체인)",
-        "description": "기본 모델/부분수정 에이전트를 쓰고, 실패하면 사용 가능한 다른 체인으로 넘어갑니다.",
+        "description": "기본 3단계 라우팅(제미나이 빠른 생성 → 결정론적 검증 → 실패 시 muse-spark 수정)으로 처리합니다.", 
         "model": default_model, "credits": credit_base(default_model),
         "available": True, "online": None, "status": "기본",
     }]

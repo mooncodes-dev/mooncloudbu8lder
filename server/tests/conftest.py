@@ -26,7 +26,10 @@ os.environ.update({
 # 개발 셸·배포 환경변수가 테스트로 새어 들어오지 않게 한다(브리지 토큰·게이트웨이 설정이 있으면 업스트림 목록이 달라짐).
 for _leaked in ("MB_MUSE_BRIDGE_TOKEN", "MB_MUSE_BRIDGE_TIMEOUT", "MB_MUSE_BRIDGE_ONLINE_WINDOW",
                 "MB_SUB2API_URL", "MB_SUB2API_KEY", "MB_SUB2API_MODELS", "MB_SUB2API_MODE",
-                "MB_SUB2API_REASONING", "MB_OW_URL", "MB_OW_KEY", "MB_OW_MODELS", "MB_OW_MODE",
+                "MB_SUB2API_REASONING", "MB_SUB2API2_URL", "MB_SUB2API2_KEY", "MB_SUB2API2_MODELS",
+                "MB_SUB2API2_MODE", "MB_SUB2API2_REASONING", "MB_FAST_ROUTE_PRIMARY_MODELS",
+                "MB_FAST_ROUTE_REPAIR_MODEL", "MB_FAST_ROUTE_REPAIR_ATTEMPTS", "MB_FAST_ROUTE_TIMEOUT",
+                "MB_FAST_ROUTE_MUSE_TIMEOUT", "MB_OW_URL", "MB_OW_KEY", "MB_OW_MODELS", "MB_OW_MODE",
                 "MB_OW_REASONING", "MB_PIPELINE_ARCHITECT_MODELS"):
     os.environ.pop(_leaked, None)
 

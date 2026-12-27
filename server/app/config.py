@@ -133,6 +133,13 @@ PLANS: dict[str, dict] = {
 # ── 크레딧 차감 ────────────────────────────────────────────────────────────
 # 기본 요금은 모델 등급별, 초과분은 실제 토큰량으로 정산한다.
 MULTI_AGENT = "multi-agent-team"
+# 2026-12-28 새 기본 3단계 라우팅:
+#   1) 제미나이 빠른 생성(gemini-helium-auto via sub2api-lite/sub2api-lite-2 → gemini-auto via ow)
+#   2) 결정론적 검증(JSX 파싱 · esbuild · 렌더/런타임 스모크)
+#   3) 검증/빌드 실패 시 gpt-6.3-astra 를 거치지 않고 바로 muse-spark 승급 수정·재검증
+FAST_ROUTE = "fast-route"
+FAST_ROUTE_PRIMARY_MODELS = ("gemini-helium-auto", "gemini-auto")
+FAST_ROUTE_REPAIR_MODEL = "muse-spark"
 # 내장 muse-spark 워커 브리지(Muse 샌드박스 GET 롱폴 워커)로 서빙하는 모델.
 MUSE_MODEL = "muse-spark"
 # 개인 전용 codex CLI(K12 ChatGPT 구독) → 로컬 래퍼/워커 → 브리지로 서빙하는 모델.
@@ -141,6 +148,7 @@ CODEX_MODEL = "codex-k12"
 PERSONAL_MODELS = (CODEX_MODEL,)
 MODEL_BASE_CREDITS = {
     MULTI_AGENT: 3,                            # 3단 협업(총괄·백엔드·프런트) 기본 3크레딧
+    FAST_ROUTE: 2,                             # 빠른 라우팅(제미나이 1차 생성 + 검증 + muse-spark 승급)
     MUSE_MODEL: 1,                             # Muse 워커 브리지(웹 모델) — Flash 등급
     CODEX_MODEL: 1,                            # 개인 전용 codex CLI 워커
     "nvidia/nemotron-3-ultra-550b-a55b": 3,   # 550B ultra — 대형 모델 등급
@@ -229,6 +237,7 @@ PAID_PLANS = ("pro", "studio")
 # UI 모델 선택기에 보여 줄 이름 — 없는 모델은 id 그대로 노출한다.
 MODEL_LABELS = {
     MULTI_AGENT: "🤝 3단 협업 · 프런트 GPT-6.1 Sol",
+    FAST_ROUTE: "⚡ 빠른 라우팅 · Gemini 생성 → 검증 → Muse 수정",
     MUSE_MODEL: "Muse Spark (뮤즈 워커)",
     CODEX_MODEL: "Codex · GPT-6.3 Astra (개인 전용)",
     "nvidia/nemotron-3-ultra-550b-a55b": "Nemotron 3 Ultra 550B",
@@ -345,6 +354,19 @@ class Settings:
     sub2api_models: tuple[str, ...] = ()
     sub2api_mode: str = "chat"
     sub2api_reasoning: str = ""
+    # 두 번째 sub2api-lite 게이트웨이(sub2api-lite-2) — MB_SUB2API2_*.
+    # 새 빠른 라우팅에서 gemini-helium-auto·muse-spark 를 두 게이트웨이에 라운드로빈 풀링한다.
+    sub2api2_url: str = ""
+    sub2api2_key: str = ""
+    sub2api2_models: tuple[str, ...] = ()
+    sub2api2_mode: str = "chat"
+    sub2api2_reasoning: str = ""
+    # 새 3단계 빠른 라우팅 설정 — MB_FAST_ROUTE_* 로 덮어쓰기 가능.
+    fast_route_primary_models: tuple[str, ...] = FAST_ROUTE_PRIMARY_MODELS
+    fast_route_repair_model: str = FAST_ROUTE_REPAIR_MODEL
+    fast_route_repair_attempts: int = 3
+    fast_route_timeout: float = 240.0
+    fast_route_muse_timeout: float = 300.0
     # ow.moonnote.top 키리스 Gemini 게이트웨이(선택) — MB_OW_URL/MODELS(/KEY/MODE/REASONING).
     # 키가 없어도 등록된다(Authorization 헤더를 보내지 않는다). sub2api-lite 뒤, 내장 Muse
     # 브리지 앞에 붙는다. MB_OW_MODELS 가 비면 gemini-auto 하나로 본다.
@@ -451,6 +473,20 @@ class Settings:
             sub2api_models=tuple(x.strip() for x in _env("MB_SUB2API_MODELS").split(",") if x.strip()),
             sub2api_mode=_env("MB_SUB2API_MODE", "chat").lower(),
             sub2api_reasoning=_env("MB_SUB2API_REASONING", ""),
+            sub2api2_url=_env("MB_SUB2API2_URL"),
+            sub2api2_key=_env("MB_SUB2API2_KEY"),
+            sub2api2_models=tuple(x.strip() for x in _env("MB_SUB2API2_MODELS").split(",") if x.strip())
+            or (("gemini-helium-auto", MUSE_MODEL) if _env("MB_SUB2API2_URL") else ()),
+            sub2api2_mode=_env("MB_SUB2API2_MODE", "chat").lower(),
+            sub2api2_reasoning=_env("MB_SUB2API2_REASONING", ""),
+            fast_route_primary_models=tuple(
+                x.strip() for x in _env("MB_FAST_ROUTE_PRIMARY_MODELS").split(",") if x.strip()
+            ) or FAST_ROUTE_PRIMARY_MODELS,
+            fast_route_repair_model=_env("MB_FAST_ROUTE_REPAIR_MODEL", FAST_ROUTE_REPAIR_MODEL)
+            or FAST_ROUTE_REPAIR_MODEL,
+            fast_route_repair_attempts=_int("MB_FAST_ROUTE_REPAIR_ATTEMPTS", 3),
+            fast_route_timeout=float(_env("MB_FAST_ROUTE_TIMEOUT", "240") or 240),
+            fast_route_muse_timeout=float(_env("MB_FAST_ROUTE_MUSE_TIMEOUT", "300") or 300),
             ow_url=_env("MB_OW_URL"),
             ow_key=_env("MB_OW_KEY"),
             ow_models=tuple(x.strip() for x in _env("MB_OW_MODELS").split(",") if x.strip()),
@@ -508,12 +544,18 @@ class Settings:
         return PLANS.get(plan_id or "free", PLANS["free"])
 
     def default(self) -> str:
-        """UI 기본 선택 모델 — 없으면 1번 업스트림의 첫 모델."""
+        """UI 기본 선택 모델 — 없으면 1번 업스트림의 첫 모델.
+
+        2026-12-28 부터 게이트웨이 운영의 기본은 새 빠른 라우팅(FAST_ROUTE)이다.
+        MB_DEFAULT_MODEL 로 multi-agent-team 같은 다른 모드를 명시하면 그대로 따른다.
+        """
         name = (self.default_model or "").strip()
-        if name == MULTI_AGENT:
+        if name in (MULTI_AGENT, FAST_ROUTE):
             return name
         if name and any(name in up.models for up in self.upstreams()):
             return name
+        if not name and self.provider != "mock":
+            return FAST_ROUTE
         return self.model
 
     def model_chain(self) -> list[str]:
@@ -540,10 +582,35 @@ class Settings:
         out.extend(pair for pair in pairs if pair[1] not in seen)
         return out
 
+    def sub2api_upstreams(self) -> list["Upstream"]:
+        """sub2api-lite 게이트웨이들(lite-1 → lite-2). 빠른 라우팅 풀링·일반 폴백이 함께 쓴다."""
+        out: list["Upstream"] = []
+        if self.sub2api_url and self.sub2api_key and self.sub2api_models:
+            mode = self.sub2api_mode if self.sub2api_mode in ("chat", "responses") else (
+                "chat" if is_chat_url(self.sub2api_url) else "responses")
+            out.append(Upstream(url=self.sub2api_url, key=self.sub2api_key, mode=mode,
+                                models=tuple(self.sub2api_models), reasoning=self.sub2api_reasoning))
+        if self.sub2api2_url and self.sub2api2_key and self.sub2api2_models:
+            mode2 = self.sub2api2_mode if self.sub2api2_mode in ("chat", "responses") else (
+                "chat" if is_chat_url(self.sub2api2_url) else "responses")
+            out.append(Upstream(url=self.sub2api2_url, key=self.sub2api2_key, mode=mode2,
+                                models=tuple(self.sub2api2_models), reasoning=self.sub2api2_reasoning))
+        return out
+
+    def ow_upstream(self) -> "Upstream | None":
+        """ow.moonnote.top 키리스 Gemini 게이트웨이 업스트림(설정 없으면 None)."""
+        if not self.ow_url:
+            return None
+        ow_models = tuple(self.ow_models) or ("gemini-auto",)
+        mode = self.ow_mode if self.ow_mode in ("chat", "responses") else (
+            "chat" if is_chat_url(self.ow_url) else "responses")
+        return Upstream(url=self.ow_url, key=self.ow_key, mode=mode,
+                        models=ow_models, reasoning=self.ow_reasoning)
+
     def upstreams(self) -> list["Upstream"]:
         """호출 순서대로 업스트림 목록 — 1번(xinjianya chat) → 3번(NVIDIA) → 2번(jarvis)
         → 4번(openminds) → 5번 이후 추가 업스트림(extra_upstreams) → sub2api-lite 게이트웨이
-        → ow.moonnote.top 키리스 게이트웨이.
+        → sub2api-lite-2 → ow.moonnote.top 키리스 게이트웨이.
 
         비밀값은 환경변수(Render)에서만 읽는다. 코드에 하드코딩하지 않는다.
         """
@@ -582,20 +649,19 @@ class Settings:
                 continue
             seen.add(ident)
             out.append(extra)
-        if self.sub2api_url and self.sub2api_key and self.sub2api_models:
-            # sub2api-lite 통합 게이트웨이 — 기존 공익 업스트림이 모두 실패했을 때의 폴백이자,
-            # 이 게이트웨이에만 있는 모델(gemini-helium-auto·BlockRun 등)과 muse-spark 의 첫 후보.
-            mode = self.sub2api_mode if self.sub2api_mode in ("chat", "responses") else (
-                "chat" if is_chat_url(self.sub2api_url) else "responses")
-            out.append(Upstream(url=self.sub2api_url, key=self.sub2api_key, mode=mode,
-                                models=tuple(self.sub2api_models), reasoning=self.sub2api_reasoning))
+        # sub2api-lite 게이트웨이들 — 기존 공익 업스트림이 모두 실패했을 때의 폴백이자,
+        # 이 게이트웨이에만 있는 모델(gemini-helium-auto·BlockRun 등)과 muse-spark 의 첫 후보.
+        for sub in self.sub2api_upstreams():
+            ident = (sub.url, sub.key, sub.models)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            out.append(sub)
         if self.ow_url:
             # ow.moonnote.top 키리스 Gemini 게이트웨이 — 키 없이도 등록한다(Authorization 헤더 생략).
-            ow_models = tuple(self.ow_models) or ("gemini-auto",)
-            mode = self.ow_mode if self.ow_mode in ("chat", "responses") else (
-                "chat" if is_chat_url(self.ow_url) else "responses")
-            out.append(Upstream(url=self.ow_url, key=self.ow_key, mode=mode,
-                                models=ow_models, reasoning=self.ow_reasoning))
+            ow = self.ow_upstream()
+            if ow is not None:
+                out.append(ow)
         if self.muse_bridge_token:
             # 내장 muse-spark 워커 브리지 — 다른 업스트림이 모두 실패했을 때의 마지막 후보.
             # (온라인 워커가 0명이면 call_model 이 0초 만에 건너뛴다.)
@@ -625,8 +691,13 @@ class Settings:
         """클라이언트에 내려도 되는 설정만."""
         models: list[dict] = []
         if self.provider != "mock":
-            models.append({"id": MULTI_AGENT, "label": MODEL_LABELS[MULTI_AGENT],
-                           "api": "pipeline", "credits": credit_base(MULTI_AGENT)})
+            default_id = self.default()
+            route_ids = ([FAST_ROUTE, MULTI_AGENT] if default_id == FAST_ROUTE
+                         else [MULTI_AGENT, FAST_ROUTE])
+            route_api = {FAST_ROUTE: "routing", MULTI_AGENT: "pipeline"}
+            for route_id in route_ids:
+                models.append({"id": route_id, "label": MODEL_LABELS.get(route_id, route_id),
+                               "api": route_api[route_id], "credits": credit_base(route_id)})
             for upstream in self.upstreams():
                 for name in upstream.models:
                     if name in PERSONAL_MODELS:
